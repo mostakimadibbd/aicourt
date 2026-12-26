@@ -10,3 +10,6 @@ sample-case.zip
 .vercel/
 .vercel
 .env*
+
+.env.local
+.vercel/
