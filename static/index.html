@@ -337,7 +337,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 <main>
 <div class="grid2">
   <section class="card" id="accessCard">
-    <div class="step"><b>🔑</b> Key</div>
+    <div class="step"><b>1</b> Key</div>
     <p class="muted">Free <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter key</a>, owner code, or mock.</p>
     <div class="row"><input type="password" id="userKey" placeholder="Your OpenRouter API key (sk-or-…)" autocomplete="off">
     <button id="userKeyBtn" style="flex:0 0 125px">Save key</button></div>
@@ -345,14 +345,14 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
     <div class="row"><input type="password" id="accessCode" placeholder="Owner code" autocomplete="current-password">
     <button class="ghost" id="accessBtn" style="flex:0 0 125px">Owner mode</button></div>
     <p class="small" id="keyStatus" role="status"></p>
-    <button class="ghost hidden" id="dbBtn">🗄️ View database (owner)</button>
+    <button class="ghost hidden" id="dbBtn">View database (owner)</button>
     <pre class="readme hidden" id="dbView"></pre>
   </section>
 
   <section class="card" id="uploadCard">
     <div class="step"><b>1</b> Upload case ZIP</div>
     <div class="drop" id="drop" role="button" tabindex="0" aria-label="Upload case ZIP">
-      <div class="big">🗂️</div>
+      <div class="big">⬆</div>
       <p style="margin:8px 0 12px">Drop <b>.zip</b> here</p>
       <button id="pickBtn" type="button">Choose ZIP file</button>
       <input type="file" id="fileInput" accept=".zip,application/zip" class="hidden">
@@ -366,10 +366,10 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
       <div data-check="ready">⚖️ Court is ready</div>
     </div>
     <div class="row" style="margin-top:12px">
-      <button class="ghost" id="sampleBtn">▶ Sample case</button>
+      <button class="ghost" id="sampleBtn">Sample case</button>
     </div>
 
-    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">📁 Case ZIP format</summary>
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">Case ZIP format</summary>
     <div class="small" style="margin-top:8px;line-height:1.65">
       <code>prosecutor.txt</code> · <code>defense.txt</code> · <code>accused.txt</code> · <code>police.txt</code><br>
       <code>complainant_1.txt</code> (victim, any number: <code>complainant_2.txt</code>…)<br>
@@ -395,19 +395,19 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
   <tbody id="mappingBody"></tbody></table></div>
   <h4>Days</h4>
   <div class="timeline" id="daysList"></div>
-  <details><summary style="cursor:pointer;font-weight:750">📖 00_README.txt — shown only to you</summary>
+  <details><summary style="cursor:pointer;font-weight:750">README — only you</summary>
   <pre class="readme" id="readme"></pre></details>
-  <p class="small muted">🔒 TRUTH stays sealed until the verdict.</p>
+  <p class="small muted">TRUTH sealed until verdict.</p>
 </section>
 
 <section class="card hidden" id="modelCard">
   <div class="step"><b>3</b> Models</div>
   <p class="muted small" id="usageLine">Loading models…</p>
-  <div class="ok small">⭐ <b>openrouter/free</b></div>
+  <div class="ok small"><b>openrouter/free</b> · default</div>
   <div class="row">
     <select id="applyAll" aria-label="Model for all roles"></select>
     <button class="ghost" id="applyAllBtn" style="flex:0 0 145px">Use for all</button>
-    <button class="ghost" id="shuffleBtn" style="flex:0 0 145px">🎲 Mix models</button>
+    <button class="ghost" id="shuffleBtn" style="flex:0 0 145px">Mix models</button>
   </div>
   <div class="row" style="margin-top:8px">
     <input type="text" id="customModel" placeholder="Or type a model id: openrouter/free or vendor/model:free">
@@ -417,16 +417,16 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
   <h4>Length</h4>
   <div class="mode">
     <label><input type="radio" name="mode" value="short" checked>
-      <b>⚡ Short trial</b><span class="small muted" id="shortEst">1 question per side per witness.</span></label>
+      <b>Short trial</b><span class="small muted" id="shortEst">1 question per side per witness.</span></label>
     <label><input type="radio" name="mode" value="full">
-      <b>🏛️ Full trial — long court process</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
+      <b>Full trial</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
   </div>
   <p class="small muted">Free: 50 calls/day. Progress saves every turn.</p>
   <div class="small" style="display:grid;gap:8px;margin:12px 0">
     <label><input type="checkbox" id="setObjections" checked> Objections + Judge rulings</label>
     <label><input type="checkbox" id="setJudgeQ" checked> Judge clarifying question per witness</label>
     <label><input type="checkbox" id="setJury"> Jury decides (off = Judge)</label>
-    <label><input type="checkbox" id="browserMode" checked> 🌐 Run fully in this browser (no server)</label>
+    <label><input type="checkbox" id="browserMode" checked> Run in this browser (no server)</label>
   </div>
   <button id="createRunBtn" style="width:100%;font-size:17px">⚖️ Set up the trial →</button>
   <div id="runMsg"></div>
@@ -445,14 +445,14 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
   </div>
   <div class="phases" id="phases"></div>
   <div class="stats" id="stats"></div>
-  <div><b class="small">🧾 Evidence</b><div class="evidence" id="evidence">
+  <div><b class="small">Evidence</b><div class="evidence" id="evidence">
     <span class="small muted">—</span></div></div>
   <div class="bar" style="margin:12px 0 6px"><i id="progress" style="width:0%"></i></div>
   <div class="small muted" id="progressText"></div>
   <label class="small" style="display:flex;gap:7px;align-items:center;margin-top:8px">
     <input type="checkbox" id="autoScroll" checked style="width:19px;height:19px"> Auto-scroll to newest turn</label>
   <div id="trialError"></div>
-  <h4 style="margin:16px 0 4px">📜 Live transcript</h4>
+  <h4 style="margin:16px 0 4px">Live transcript</h4>
 <div class="row"><input type="text" id="searchBox" placeholder="Search transcript…" aria-label="Search transcript">
 <select id="roleFilter" aria-label="Filter by role"><option value="">All roles</option>
 <option>judge</option><option>prosecutor</option><option>defense</option><option>accused</option>
@@ -466,8 +466,8 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
     <button id="nextBtn" class="ghost">Next turn →</button>
   </div>
   <div class="row" style="margin-top:10px">
-    <button class="ghost" id="downloadBtn">⬇ Download transcript</button>
-    <button class="ghost" id="newRunBtn">↻ Run this case again</button>
+    <button class="ghost" id="downloadBtn">Download transcript</button>
+    <button class="ghost" id="newRunBtn">Run again</button>
   </div>
 </section>
 
