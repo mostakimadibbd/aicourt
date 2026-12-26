@@ -107,6 +107,8 @@ export interface GroqOptions {
   now?: () => number;
   minSpacingMs?: number;
   timeoutMs?: number;
+  /** Models to rotate through per turn (Groq-only mode uses more). */
+  maxModelsPerTurn?: number;
 }
 
 export function createGroqModel(opts: GroqOptions): ModelFn {
@@ -194,12 +196,14 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
     const chain = (isGroqModel(chosen)
       ? [groqModelId(chosen), ...fallbacks.filter((f) => f !== groqModelId(chosen))]
       : [...fallbacks]
-    ).slice(0, MAX_MODELS_PER_TURN);
+    ).slice(0, opts.maxModelsPerTurn ?? MAX_MODELS_PER_TURN);
     let lastError: ModelError = new ModelError("No Groq model available.", "http");
     for (let mi = 0; mi < chain.length; mi++) {
       const model = chain[mi]!;
       if (mi > 0)
-        opts.onNotice?.(`Switched ${req.agent.label} to Groq ${model} after errors.`);
+        opts.onNotice?.(
+          `Groq model limit/failure — rotating ${req.agent.label} to ` +
+          `another Groq free model: ${model}. Staying on Groq.`);
       for (let attempt = 1; attempt <= MAX_TRIES_PER_MODEL; attempt++) {
         if (req.signal?.aborted) throw aborted();
         req.onAttempt?.({
@@ -312,6 +316,11 @@ export interface FallbackOptions {
   /** First Groq fallback model id, for the visible switch notice. */
   groqFallbackModel?: string;
   onNotice?: (message: string) => void;
+  /**
+   * "groq": user chose Groq for all roles — fallback/rotation stays
+   * Groq ONLY, OpenRouter is never called. Null = current behaviour.
+   */
+  providerLock?: "groq" | null;
 }
 
 const statusText = (e: ModelError) =>
@@ -325,6 +334,15 @@ const statusText = (e: ModelError) =>
  */
 export function createFallbackModel(opts: FallbackOptions): ModelFn {
   return async (req) => {
+    if (opts.providerLock === "groq") {
+      if (!opts.groq)
+        throw new ModelError(
+          "Groq is selected for all roles but no Groq key is saved. " +
+          "Paste your Groq key on the Case screen. OpenRouter will not " +
+          "be used while Groq-for-all is selected.", "auth");
+      // Groq client itself rotates through other Groq free models.
+      return opts.groq(req);
+    }
     const chosen = opts.models[req.agent.id] ?? "";
     const groqFirst = isGroqModel(chosen);
     const primary = groqFirst

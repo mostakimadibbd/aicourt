@@ -31,6 +31,11 @@ while the page is open.
    "Saved on this device".
 6. **Verdict** screen: verdict, the truth, score marking, past trials,
    export the trial as a file, run the case again with other models.
+7. **Export report** (Courtroom and Verdict screens): PDF via
+   Print → Save as PDF, Word (.docx), HTML, Markdown, plain text or
+   JSON — all from one report. Before the verdict it is marked
+   "Trial in progress" and contains no truth. Private chat/files are
+   included only if you tick the box after the verdict.
 
 ## Make a case ZIP
 
@@ -141,3 +146,8 @@ already excludes them.
 - `src/main.ts`, `src/style.css` — the three screens:
   Case, Courtroom, Verdict.
 - `tests/` — secrecy, ZIP, runner and OpenRouter tests.
+
+If you choose **Groq free models for all roles**, fallback stays on
+Groq only: when a Groq model hits its limit, other Groq free models
+are tried automatically (announced on screen) and OpenRouter is
+never called.

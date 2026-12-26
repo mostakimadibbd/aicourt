@@ -21,6 +21,10 @@ import {
   withTrialLock, type SavedTrial,
 } from "./engine/storage";
 import { SAMPLE_FILES } from "./sampleCase";
+import {
+  buildReport, reportToDocx, reportToHtml, reportToJson,
+  reportToMarkdown, reportToText,
+} from "./engine/report";
 import type { CaseData, ModelFn, TrialSettings, TrialState } from "./engine/types";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -134,6 +138,7 @@ Recall witnesses</pre>
     <div id="activity" role="status" aria-live="polite"></div>
     <div id="courtMsg" role="status"></div>
     <div id="errorPanel"></div>
+    <div id="exportCourt"></div>
     <div class="transcript" id="transcript" aria-live="polite"></div>
     <button class="quiet jump" id="jump" hidden>Jump to latest</button>
     <div class="controls"><div class="inner">
@@ -320,8 +325,10 @@ function renderSetup() {
       <button id="providerGroq" aria-checked="${allGroq}"
         class="${allGroq ? "" : "quiet"}">Use Groq free models for all roles</button>
     </div>
-    <p class="small muted">The other provider is the automatic fallback if
-    its key is saved. Groq models shown are free-tier models. You can still
+    <p class="small muted">If Groq is chosen for all roles, fallback stays
+    Groq only: other Groq free models are tried automatically on limits,
+    and OpenRouter is never called. If OpenRouter is chosen for all roles,
+    Groq is the automatic fallback if its key is saved. You can still
     override any single role below.</p>
     <p class="small" id="roleProviders"></p>
     <label>Model for all roles
@@ -388,7 +395,9 @@ function modelFn(): ModelFn {
     const orKey = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
     const groqKey = localStorage.getItem(GROQ_KEY_STORE) ?? groqKeyInput.value.trim();
     const groqFallback = groqFallbackId();
-    const signature = `${orKey ? "or" : "-"}|${groqKey ? "gq" : "-"}|${groqFallback}`;
+    const allGroq = !!caseData && caseData.agents.every((a) =>
+      models[a.id] === MOCK_MODEL || isGroqModel(models[a.id] ?? ""));
+    const signature = `${orKey ? "or" : "-"}|${groqKey ? "gq" : "-"}|${groqFallback}|${allGroq ? "lock" : "-"}`;
     if (!real || signature !== realSignature) {
       realSignature = signature;
       const notice = (m: string) => { notices.push(m); renderCourt(); };
@@ -403,8 +412,12 @@ function modelFn(): ModelFn {
         }) : null,
         groq: groqKey ? createGroqModel({
           apiKey: groqKey, models, fallbacks: groqFallbacks, onNotice: notice,
+          // Groq-for-all: rotate through other Groq free models on limits.
+          maxModelsPerTurn: allGroq ? 6 : undefined,
         }) : null,
         models, groqFallbackModel: groqFallback, onNotice: notice,
+        // Groq-for-all: never call OpenRouter.
+        providerLock: allGroq ? "groq" : null,
       });
     }
     return real(req);
@@ -568,13 +581,20 @@ function renderCourt() {
       void runTrial();
     };
   } else panel.innerHTML = "";
+  const exportEl = $("exportCourt");
+  const exportKey = st.status === "completed" ? "done" : "live";
+  if (exportEl.dataset.key !== exportKey) {
+    exportEl.dataset.key = exportKey;
+    exportEl.innerHTML = exportPanelHtml("court");
+    wireExport("court");
+  }
   const stick = nearBottom();
   let day = 0;
   $("transcript").innerHTML = st.turns.map((t) => {
     const head = t.day !== day ? `<div class="dayhead">Day ${t.day}</div>` : "";
     day = t.day;
     return `${head}<div class="turn ${t.role === "clerk" ? "clerk" : ""} ${t.kind === "verdict" ? "verdict" : ""}">
-      <span class="speaker">${esc(t.label)}</span>
+      <span class="speaker">${esc(t.label)}${t.targetLabel && t.targetLabel !== t.label ? ` → ${esc(t.targetLabel)}` : ""}</span>
       <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
       <p>${esc(t.text)}</p></div>`;
   }).join("") || `<p class="muted">Press Start. The court will sit.</p>`;
@@ -610,6 +630,78 @@ $("download").onclick = () => {
   download(URL.createObjectURL(new Blob([text], { type: "text/plain" })), "transcript.txt");
 };
 
+
+function exportPanelHtml(idPrefix: string): string {
+  const done = runner?.state.status === "completed";
+  return `<div class="export-box">
+    <h3>Export report</h3>
+    <div class="row">
+      <button class="quiet" data-export="${idPrefix}:pdf">PDF (print / Save as PDF)</button>
+      <button class="quiet" data-export="${idPrefix}:docx">Word (.docx)</button>
+      <button class="quiet" data-export="${idPrefix}:html">HTML</button>
+      <button class="quiet" data-export="${idPrefix}:md">Markdown</button>
+      <button class="quiet" data-export="${idPrefix}:txt">Plain text</button>
+      <button class="quiet" data-export="${idPrefix}:json">JSON</button>
+    </div>
+    <label class="check"><input type="checkbox" id="${idPrefix}Private" ${done ? "" : "disabled"}>
+      <span>Include private Defense–Accused chat and private files
+      ${done ? "(off by default)" : "— available only after the verdict"}</span></label>
+    ${done ? "" : `<p class="small muted">A report made now is marked
+      “Trial in progress” and contains no truth.</p>`}
+    <p class="small" id="${idPrefix}ExportMsg" role="status"></p>
+  </div>`;
+}
+function wireExport(idPrefix: string) {
+  document.querySelectorAll<HTMLButtonElement>(`[data-export^="${idPrefix}:"]`)
+    .forEach((b) => b.onclick = () => void doExport(idPrefix, b.dataset.export!.split(":")[1]!));
+}
+async function doExport(idPrefix: string, format: string) {
+  if (!runner || !caseData) return;
+  const msg = document.getElementById(`${idPrefix}ExportMsg`);
+  const includePrivate =
+    (document.getElementById(`${idPrefix}Private`) as HTMLInputElement | null)?.checked ?? false;
+  const report = buildReport(caseData, runner.state,
+    { includePrivate, models, marks, errors: notices });
+  const base = `ai-court-${caseData.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-report`;
+  try {
+    if (msg) msg.textContent = "Building report…";
+    if (format === "md")
+      download(URL.createObjectURL(new Blob([reportToMarkdown(report)],
+        { type: "text/markdown" })), `${base}.md`);
+    else if (format === "txt")
+      download(URL.createObjectURL(new Blob([reportToText(report)],
+        { type: "text/plain" })), `${base}.txt`);
+    else if (format === "json")
+      download(URL.createObjectURL(new Blob([reportToJson(report)],
+        { type: "application/json" })), `${base}.json`);
+    else if (format === "docx")
+      download(URL.createObjectURL(await reportToDocx(report)), `${base}.docx`);
+    else { // html + pdf (print / Save as PDF)
+      const html = await reportToHtml(report);
+      if (format === "html") {
+        download(URL.createObjectURL(new Blob([html], { type: "text/html" })),
+          `${base}.html`);
+      } else {
+        const w = window.open("", "_blank");
+        if (!w) {
+          download(URL.createObjectURL(new Blob([html], { type: "text/html" })),
+            `${base}.html`);
+          if (msg) msg.textContent =
+            "Popup blocked — HTML report downloaded instead. Open it and Print → Save as PDF.";
+          return;
+        }
+        w.document.write(html); w.document.close();
+        w.focus();
+        setTimeout(() => w.print(), 400);
+      }
+    }
+    if (msg) msg.textContent = "Report ready.";
+  } catch (e) {
+    if (msg) msg.textContent =
+      `Export failed: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
 function renderVerdict() {
   if (!runner || !caseData) return;
   const st = runner.state;
@@ -627,6 +719,7 @@ function renderVerdict() {
       <span>${esc(p)}</span></label>`).join("") ||
       `<p class="muted">No score points in the truth file.</p>`}</div>
     <p id="scoreTotal"></p>
+    ${exportPanelHtml("verdict")}
     <div class="row">
       <button class="quiet" id="again">Run this case again</button>
       <button class="quiet" id="exportTrial">Export trial file</button>
@@ -639,6 +732,7 @@ function renderVerdict() {
   document.querySelectorAll<HTMLInputElement>("[data-mark]").forEach((c) =>
     c.onchange = () => { marks[c.dataset.mark!] = c.checked; total(); void persist(); });
   total();
+  wireExport("verdict");
   $("again").onclick = () => { showScreen("case"); renderSetup(); };
   $("exportTrial").onclick = async () => {
     await persist();

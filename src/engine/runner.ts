@@ -32,7 +32,11 @@ import type {
 
 /** Read the verdict label only from the "Verdict:" line. */
 export function parseVerdictLabel(text: string): "Guilty" | "Not guilty" | null {
-  const m = text.match(/^\s*verdict\s*:\s*(not\s+guilty|guilty)\b/im);
+  // Accept markdown around the label: "**Verdict:** Not guilty",
+  // "**Verdict**: Not guilty", "Verdict: **Not guilty**", headings etc.
+  const m = text.match(
+    /^\s*[#>*_\s-]*verdict[*_\s]*:[*_\s]*(not\s+guilty|guilty)\b/im,
+  );
   if (!m?.[1]) return null;
   return /^not/i.test(m[1]) ? "Not guilty" : "Guilty";
 }
@@ -89,7 +93,30 @@ export class TrialRunner {
       verdictLabel: null,
       callsUsed: 0,
       error: null,
+      passedGroups: [],
+      sustainedCycles: [],
+      noObjectionCycles: [],
+      pendingRecall: [],
+      errors: [],
     };
+    // Backward compatible resume: old saved states lack these fields.
+    this.state.passedGroups ??= [];
+    this.state.sustainedCycles ??= [];
+    this.state.noObjectionCycles ??= [];
+    this.state.pendingRecall ??= [];
+    this.state.errors ??= [];
+    this.passedGroups = new Set(this.state.passedGroups);
+    this.sustainedCycles = new Set(this.state.sustainedCycles);
+    this.noObjectionCycles = new Set(this.state.noObjectionCycles);
+    this.pendingRecall = [...this.state.pendingRecall];
+  }
+
+  /** Mirror in-memory rule state into TrialState so saving persists it. */
+  private syncRuleState(): void {
+    this.state.passedGroups = [...this.passedGroups];
+    this.state.sustainedCycles = [...this.sustainedCycles];
+    this.state.noObjectionCycles = [...this.noObjectionCycles];
+    this.state.pendingRecall = [...this.pendingRecall];
   }
 
   private agent(id: string): Agent {
@@ -101,7 +128,9 @@ export class TrialRunner {
   /** Public record text given to models. Private chat is not in here. */
   publicRecordText(): string {
     return this.state.turns
-      .map((t) => `[${t.seq}] Day ${t.day} — ${t.label}: ${t.text}`)
+      .map((t) => `[${t.seq}] Day ${t.day} — ${t.label}${
+        t.targetLabel ? ` → ${t.targetLabel}` : ""
+      }: ${t.text}`)
       .join("\n");
   }
 
@@ -158,6 +187,7 @@ export class TrialRunner {
         return false;
       }
       await this.execute(step);
+      this.syncRuleState();
       this.state.pointer++;
       if (step.kind === "verdict") this.state.status = "completed";
       this.onTurn?.(this.state);
@@ -202,7 +232,14 @@ export class TrialRunner {
           this.state.callsUsed++; // count every attempt
           this.onAttempt?.(info);
         },
-        onFailure: (info) => this.onFailure?.(info),
+        onFailure: (info) => {
+          (this.state.errors ??= []).push(
+            `${info.agentLabel} — ${info.provider} ${info.model}, ` +
+            `attempt ${info.attempt} failed` +
+            `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`,
+          );
+          this.onFailure?.(info);
+        },
       });
       if (attempts === 0) this.state.callsUsed++; // mock model
       return reply.trim();
@@ -232,6 +269,10 @@ export class TrialRunner {
       label: agent?.label ?? "Clerk",
       role: agent?.role ?? "clerk",
       text,
+      targetId: step.targetId,
+      targetLabel: step.targetId
+        ? this.caseData.agents.find((a) => a.id === step.targetId)?.label ?? null
+        : null,
     };
     this.state.turns.push(turn);
     return turn;
@@ -252,14 +293,14 @@ export class TrialRunner {
     let reply = await this.callModel(agent, step, step.instruction ?? "");
     if (!reply) throw new Error(`${agent.label} returned an empty reply.`);
     // A verdict outside the verdict step must not enter the record.
-    if (step.kind !== "verdict" && /verdict\s*:/i.test(reply)) {
+    if (step.kind !== "verdict" && /verdict[*_\s]*:/i.test(reply)) {
       reply = await this.callModel(agent, step,
         `${step.instruction ?? ""}\n\nIMPORTANT: Do not give a verdict, ` +
         `confidence, or final decision yet. The trial is not finished. ` +
         `Only do the task above.`);
-      if (/verdict\s*:/i.test(reply)) {
+      if (/verdict[*_\s]*:/i.test(reply)) {
         reply = reply.split("\n")
-          .filter((l) => !/^\s*(verdict|confidence)\s*:/i.test(l))
+          .filter((l) => !/^\s*[#>*_\s-]*(verdict|confidence)[*_\s]*:/i.test(l))
           .join("\n").trim() ||
           "I have nothing to add at this stage.";
       }

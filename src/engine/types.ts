@@ -120,6 +120,9 @@ export interface Turn {
   label: string;
   role: Role | "clerk";
   text: string;
+  /** Who this turn was addressed to (question/answer/objection...). */
+  targetId?: string | null;
+  targetLabel?: string | null;
 }
 
 export interface PrivateMessage {
@@ -144,6 +147,16 @@ export interface TrialState {
   errorKind?: string | null;
   errorStatus?: number | null;
   errorAgentId?: string | null;
+  /** Questioning groups ended by PASS. Persisted for resume. */
+  passedGroups?: string[];
+  /** Cycles whose answer a sustained objection cancels. Persisted. */
+  sustainedCycles?: string[];
+  /** Cycles whose ruling NO OBJECTION cancels. Persisted. */
+  noObjectionCycles?: string[];
+  /** Recall questioning chosen but not yet inserted. Persisted. */
+  pendingRecall?: PlanStep[];
+  /** Plain-word failure notices during the trial, for the report. */
+  errors?: string[];
 }
 
 export interface ChatMessage {
