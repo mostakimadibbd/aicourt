@@ -92,7 +92,7 @@ def debug_model(x_access_code: str = Header(default="")):
             zf.writestr(name, text)
     case = load_case_zip(buf.getvalue(), "sample.zip")
     judge = next(a for a in case.agents if a.role == "judge")
-    messages = mc.build_messages(judge, case.public_record, [], "Read the charge.")
+    messages = mc.build_messages(judge, case.public_record_start, [], "Read the charge.")
     try:
         resp = httpx.post("https://openrouter.ai/api/v1/chat/completions",
                           headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY','')}"},
