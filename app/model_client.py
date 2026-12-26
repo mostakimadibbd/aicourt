@@ -136,7 +136,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
         raise ModelError("Add your own OpenRouter API key on the page (free at openrouter.ai/keys), "
                          "unlock owner mode with the access code, or use the mock model.")
     global _last_call_at
-    with _lock:  # queue: serialize every real call
+    if True:  # no cross-request lock: a timed-out turn must not block the next
         for attempt in range(4):
             wait = MIN_CALL_INTERVAL - (time.time() - _last_call_at)
             if wait > 0:
@@ -161,7 +161,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         # Only route to providers that do not collect/train on data.
                         "provider": {"data_collection": "deny"},
                     },
-                    timeout=45,
+                    timeout=40,
                 )
             except httpx.HTTPError as exc:
                 raise ModelError(f"Could not reach OpenRouter ({type(exc).__name__}). "
