@@ -10,7 +10,7 @@
 //  - state is plain serialisable data, saved by the caller after
 //    every turn (onTurn callback).
 
-import { buildMessages, RECORD_BUDGET_CHARS, PRIVATE_BUDGET_CHARS } from "./messages";
+import { buildMessagesDetailed, budgetForModel, type RequestBudget } from "./messages";
 import { ModelError, isAbortError } from "./openrouter";
 import type { AttemptInfo, FailureInfo } from "./types";
 
@@ -47,8 +47,21 @@ export function parseVerdictLabel(
   return "Not proven";
 }
 
+/** Cyrillic/Greek/Hebrew etc. in a Bangla reply = wrong script. */
+export function hasUnrelatedScript(text: string, language?: string): boolean {
+  if (!language || !/bangla|bengali|বাংলা/i.test(language)) return false;
+  return /[\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF]/.test(text);
+}
+
+/** Remove a final line that is only PASS. Returns remaining text. */
+export function stripFinalPass(text: string): string {
+  const lines = text.trimEnd().split("\n");
+  while (lines.length && /^\s*pass\s*[.!]?\s*$/i.test(lines[lines.length - 1]!))
+    lines.pop();
+  return lines.join("\n").trim();
+}
 function isPass(text: string): boolean {
-  return /^\s*pass\b/i.test(text);
+  return stripFinalPass(text) === "";
 }
 
 export class TrialRunner {
@@ -60,6 +73,7 @@ export class TrialRunner {
   private readonly onAttempt: ((info: AttemptInfo) => void) | undefined;
   private readonly onFailure: ((info: FailureInfo) => void) | undefined;
   private readonly onNotice: ((message: string) => void) | undefined;
+  private readonly budgetForAgent: ((agent: Agent) => RequestBudget) | undefined;
   private controller: AbortController | null = null;
   /** Set by UI only after explicit user choice; consumed by next call. */
   privacyRelaxedOnce = false;
@@ -82,6 +96,7 @@ export class TrialRunner {
       onAttempt?: (info: AttemptInfo) => void;
       onFailure?: (info: FailureInfo) => void;
       onNotice?: (message: string) => void;
+      budgetForAgent?: (agent: Agent) => RequestBudget;
     } = {},
   ) {
     this.caseData = caseData;
@@ -91,6 +106,7 @@ export class TrialRunner {
     this.onAttempt = options.onAttempt;
     this.onFailure = options.onFailure;
     this.onNotice = options.onNotice;
+    this.budgetForAgent = options.budgetForAgent;
     this.state = options.state ?? {
       status: "ready",
       settings,
@@ -114,6 +130,8 @@ export class TrialRunner {
     this.state.noObjectionCycles ??= [];
     this.state.pendingRecall ??= [];
     this.state.errors ??= [];
+    this.state.trimNotices ??= [];
+    this.state.evidenceList ??= null;
     this.passedGroups = new Set(this.state.passedGroups);
     this.sustainedCycles = new Set(this.state.sustainedCycles);
     this.noObjectionCycles = new Set(this.state.noObjectionCycles);
@@ -225,15 +243,34 @@ export class TrialRunner {
   ): Promise<string> {
     // Normal small request; on a too-large/context error, one retry
     // at half size (visible notice), never same-size retries.
+    const baseBudget = this.budgetForAgent?.(agent) ?? budgetForModel("openrouter");
     for (const scale of [1, 0.5]) {
-      const messages = buildMessages({
+      const budget: RequestBudget = {
+        recordChars: Math.floor(baseBudget.recordChars * scale),
+        totalChars: Math.floor(baseBudget.totalChars * scale),
+        privateChars: Math.floor(baseBudget.privateChars * scale),
+        reason: baseBudget.reason,
+      };
+      const built = buildMessagesDetailed({
         agent,
         publicRecord: this.publicRecordText(),
+        recordTurns: this.state.turns,
         privateChat: this.state.privateChat,
-        task,
-        recordBudgetChars: Math.floor(RECORD_BUDGET_CHARS * scale),
-        privateBudgetChars: Math.floor(PRIVATE_BUDGET_CHARS * scale),
+        task, budget,
+        preserveTestimony: ["closing", "verdict", "evidence_review"].includes(step.kind),
+        courtLanguage: this.state.settings.courtLanguage,
       });
+      const messages = built.messages;
+      if (built.trimmed) {
+        const msg = `Record shortened for ${agent.label} (${budget.reason}): ` +
+          `speeches/questions summarised first, witness answers and releases kept` +
+          (built.summarisedDays.length
+            ? `; day(s) ${built.summarisedDays.join(", ")} summarised.` : ".");
+        if (!(this.state.trimNotices ??= []).includes(msg)) {
+          this.state.trimNotices.push(msg);
+          this.onNotice?.(msg);
+        }
+      }
       this.controller = new AbortController();
       let attempts = 0;
       try {
@@ -265,6 +302,7 @@ export class TrialRunner {
           `${err.status ? ` (error ${err.status})` : ""} — retrying ` +
           `once with a half-size record.`;
         (this.state.errors ??= []).push(msg);
+        (this.state.trimNotices ??= []).push(msg);
         this.onNotice?.(msg);
       } finally {
         this.controller = null;
@@ -284,7 +322,25 @@ export class TrialRunner {
     return false;
   }
 
-  private addTurn(step: PlanStep, agent: Agent | null, text: string): Turn {
+  /** Exhibit IDs actually in the case: public record + releases up to today. */
+  knownExhibits(day: number): Set<string> {
+    const ids = new Set<string>();
+    const scan = (text: string) => {
+      for (const m of text.matchAll(/\bE\d+\b/g)) ids.add(m[0]);
+    };
+    scan(this.caseData.publicRecordStart);
+    for (const d of this.caseData.days)
+      if (d.number <= day) d.releases.forEach(scan);
+    return ids;
+  }
+  badExhibits(text: string, day: number): string[] {
+    const known = this.knownExhibits(day);
+    return [...new Set([...text.matchAll(/\bE\d+\b/g)].map((m) => m[0]))]
+      .filter((id) => !known.has(id));
+  }
+
+  private addTurn(step: PlanStep, agent: Agent | null, text: string,
+    unsupported?: string[]): Turn {
     const turn: Turn = {
       seq: this.state.turns.length + 1,
       day: step.day,
@@ -297,6 +353,7 @@ export class TrialRunner {
       targetLabel: step.targetId
         ? this.caseData.agents.find((a) => a.id === step.targetId)?.label ?? null
         : null,
+      ...(unsupported?.length ? { unsupported } : {}),
     };
     this.state.turns.push(turn);
     return turn;
@@ -314,13 +371,30 @@ export class TrialRunner {
       agentId: agent.id, agentLabel: agent.label, kind: step.kind,
       privateConsultation: step.kind === "private", startedAt: Date.now(),
     });
+    let task = step.instruction ?? "";
+    if (step.kind === "evidence_review") {
+      const times: string[] = [];
+      for (const t of this.state.turns)
+        for (const m of t.text.matchAll(/\b(?:[01]?\d|2[0-3])[:.][0-5]\d\s*(?:am|pm)?\b/gi))
+          times.push(`[${t.seq}] ${t.label}: ${m[0]}`);
+      if (times.length)
+        task += `\n\nTimes stated in the record (compare every one):\n${times.join("\n")}`;
+    }
+    if (step.kind === "verdict" && this.state.evidenceList)
+      task += `\n\nYOUR EVIDENCE LIST (answer each item; do not say any of it is missing):\n${this.state.evidenceList}`;
     let reply: string;
     try {
-      reply = await this.callModel(agent, step, step.instruction ?? "");
+      reply = await this.callModel(agent, step, task);
     } finally {
       this.privacyRelaxedOnce = false;
     }
     if (!reply) throw new Error(`${agent.label} returned an empty reply.`);
+    if (hasUnrelatedScript(reply, this.state.settings.courtLanguage)) {
+      reply = await this.callModel(agent, step,
+        `${task}\n\nIMPORTANT: Reply only in ${this.state.settings.courtLanguage}. ` +
+        `Your last reply contained another script. Rewrite it fully in ` +
+        `${this.state.settings.courtLanguage} (the verdict line alone stays English).`);
+    }
     // A verdict outside the verdict step must not enter the record.
     if (step.kind !== "verdict" && /verdict[*_\s]*:/i.test(reply)) {
       reply = await this.callModel(agent, step,
@@ -334,6 +408,23 @@ export class TrialRunner {
           "I have nothing to add at this stage.";
       }
     }
+
+    // Invented exhibits: retry once naming the bad ID; if it remains,
+    // the turn is marked unsupported.
+    let unsupported = this.badExhibits(reply, step.day);
+    if (unsupported.length && step.kind !== "private") {
+      reply = await this.callModel(agent, step,
+        `${task}\n\nIMPORTANT: Exhibit ${unsupported.join(", ")} does not exist ` +
+        `in this case or its releases. Do not cite it. Say the same thing ` +
+        `using only exhibits and facts in the record.`);
+      unsupported = this.badExhibits(reply, step.day);
+      if (unsupported.length)
+        this.onNotice?.(`${agent.label} cited non-existent exhibit ` +
+          `${unsupported.join(", ")} — that turn is marked unsupported.`);
+    }
+    reply = stripFinalPass(reply);
+    const add = (st: PlanStep, ag: Agent | null, tx: string) =>
+      this.addTurn(st, ag, tx, ag ? unsupported : undefined);
 
     switch (step.kind) {
       case "private":
@@ -352,20 +443,20 @@ export class TrialRunner {
           );
           return;
         }
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
         return;
       case "objection":
         if (/^\s*no objection\b/i.test(reply)) {
           if (step.cycleId) this.noObjectionCycles.add(step.cycleId);
           return; // nothing enters the record
         }
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
         return;
       case "ruling":
         if (/^\s*sustained\b/i.test(reply) && step.cycleId) {
           this.sustainedCycles.add(step.cycleId);
         }
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
         return;
       case "accused_speech":
         if (isPass(reply)) {
@@ -376,7 +467,7 @@ export class TrialRunner {
           );
           return;
         }
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
         return;
       case "recall_choice": {
         const recalled = this.parseRecallChoice(reply);
@@ -407,13 +498,17 @@ export class TrialRunner {
         }
         return;
       }
+      case "evidence_review":
+        this.state.evidenceList = reply;
+        add(step, agent, reply);
+        return;
       case "verdict":
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
         this.state.verdict = reply;
         this.state.verdictLabel = parseVerdictLabel(reply);
         return;
       default:
-        this.addTurn(step, agent, reply);
+        add(step, agent, reply);
     }
   }
 
@@ -481,6 +576,8 @@ export function createMockModel(): ModelFn {
         return agent.role === "prosecutor"
           ? "On the evidence in the record, the charge is proved."
           : "The record leaves reasonable doubt, so the verdict must be not guilty.";
+      case "evidence_review":
+        return "Evidence list: [1] Public record — neutral. Timeline: every stated time compared in order; gaps noted.";
       case "verdict":
         return [
           "Verdict: Not guilty",

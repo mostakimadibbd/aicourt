@@ -41,6 +41,7 @@ export interface ReportTurn {
   person: ReportPerson;
   /** Who they are speaking to, where relevant. */
   addresseePerson: ReportPerson | null;
+  unsupported?: string[];
 }
 
 export interface TrialReport {
@@ -50,7 +51,7 @@ export interface TrialReport {
   statusLabel: string;
   cast: (ReportPerson & { file: string | null })[];
   publicRecord: string;
-  exhibits: { id: string; firstMentionedBy: string; day: number }[];
+  exhibits: { id: string; description: string; day: number; source: string }[];
   transcriptByDay: { day: number; turns: ReportTurn[] }[];
   verdict: string | null;
   verdictLabel: string | null;
@@ -88,13 +89,17 @@ export function buildReport(
     };
   };
 
-  const exhibits = new Map<string, { id: string; firstMentionedBy: string; day: number }>();
-  for (const t of state.turns) {
-    for (const m of t.text.matchAll(/\b(E\d+)\b/g)) {
-      if (!exhibits.has(m[1]!))
-        exhibits.set(m[1]!, { id: m[1]!, firstMentionedBy: t.label, day: t.day });
-    }
-  }
+  // Exhibits come from the case releases (with descriptions), never
+  // from an "E<number>" a model typed.
+  const exhibits = new Map<string, { id: string; description: string; day: number; source: string }>();
+  const scanExhibits = (text: string, day: number, source: string) => {
+    for (const sentence of text.split(/(?<=[.!?।…])\s+/))
+      for (const m of sentence.matchAll(/\b(E\d+)\b/g))
+        if (!exhibits.has(m[1]!))
+          exhibits.set(m[1]!, { id: m[1]!, description: sentence.trim(), day, source });
+  };
+  scanExhibits(caseData.publicRecordStart, 1, "Public record");
+  for (const d of caseData.days) d.releases.forEach((r) => scanExhibits(r, d.number, `Day ${d.number} release`));
   const byDay = new Map<number, ReportTurn[]>();
   for (const t of state.turns) {
     const addresseeLabel = t.targetLabel ?? labelOf(t.targetId ?? null);
@@ -106,6 +111,7 @@ export function buildReport(
       addresseePerson: addresseeLabel && addresseeLabel !== t.label
         ? personOf(t.targetId ?? null, addresseeLabel)
         : null,
+      ...(t.unsupported?.length ? { unsupported: t.unsupported } : {}),
     };
     byDay.set(t.day, [...(byDay.get(t.day) ?? []), turn]);
   }
@@ -171,13 +177,18 @@ export function reportToMarkdown(r: TrialReport): string {
   out.push(`\n## Exhibits\n`);
   if (r.exhibits.length)
     for (const e of r.exhibits)
-      out.push(`- ${e.id} — first mentioned by ${e.firstMentionedBy}, Day ${e.day}`);
+      out.push(`- ${e.id} — ${e.description} (filed: ${e.source}, Day ${e.day})`);
   else out.push(`None mentioned yet.`);
   out.push(`\n## Transcript`);
   for (const d of r.transcriptByDay) {
     out.push(`\n### Day ${d.day}`);
     for (const t of d.turns)
-      out.push(`\n**[Day ${t.day} · No. ${t.seq}] ${speakerLine(t)}** (${t.kind.replace(/_/g, " ")})\n\n${t.text}`);
+      out.push(`\n**[Day ${t.day} · No. ${t.seq}] ${speakerLine(t)}** (${t.kind.replace(/_/g, " ")})\n\n${
+        t.kind === "verdict" && r.verdict
+          ? `Verdict delivered — see the Verdict section below.`
+          : t.text}` +
+        (t.unsupported?.length
+          ? `\n\n[Unsupported: exhibit ${t.unsupported.join(", ")} is not in this case.]` : ""));
   }
   if (r.verdict) {
     out.push(`\n## Verdict\n\n**${r.verdictLabel ?? ""}**` +
@@ -206,17 +217,30 @@ export function reportToMarkdown(r: TrialReport): string {
 }
 
 export function reportToText(r: TrialReport): string {
-  return reportToMarkdown(r)
-    .replace(/^#{1,6}\s*/gm, "")
-    .replace(/\*\*/g, "")
+  return stripMarkdown(reportToMarkdown(r))
     .replace(/^- \[x\]/gm, "- [marked]")
     .replace(/^- \[ \]/gm, "- [not marked]");
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+/** Remove Markdown marks (for text/Word/JSON). */
+export function stripMarkdown(s: string): string {
+  return s
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(?<!\*)\*([^\n*]+)\*(?!\*)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*/g, "");
+}
+/** Render simple inline Markdown (bold/italic) safely in HTML. */
+const inlineMd = (s: string) => esc(s)
+  .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+  .replace(/(?<!\*)\*([^\n*]+)\*(?!\*)/g, "<em>$1</em>")
+  .replace(/^#{1,6}\s*/gm, "");
 const paras = (s: string) =>
-  s.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+  s.split(/\n{2,}/).map((p) => `<p>${inlineMd(p).replace(/\n/g, "<br>")}</p>`).join("");
 
 /**
  * Standalone HTML with a print stylesheet — this is the PDF route
@@ -281,8 +305,7 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   .cover .date { margin-top: 34px; letter-spacing: .14em; text-transform: uppercase;
     font-size: 10pt; color: var(--muted); }
   .cover .progress { margin-top: 16px; font-weight: bold; color: var(--accent); }
-  .cover-cast { margin: 44px auto 0; max-width: 520px; text-align: left; }
-  .cover-cast h2 { text-align: center; }
+  .cast-page { margin: 0 auto; max-width: 620px; }
   /* Contents + headings */
   nav.toc { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
     padding: 16px 4px; margin: 8px 0 6px; }
@@ -363,7 +386,7 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   .verdict { border-top: 3px double var(--accent);
     border-bottom: 3px double var(--accent); padding: 26px 10px 18px;
     margin-top: 44px; text-align: center;
-    break-inside: avoid; page-break-inside: avoid; }
+    break-inside: auto; page-break-inside: auto; }
   .verdict h2 { border: 0; margin: 0 0 10px; padding: 0; }
   .verdict .label { font-size: 24pt; line-height: 1.2; margin: 6px 0; }
   .verdict .confidence { font-style: italic; color: var(--muted); }
@@ -380,6 +403,8 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
     main { box-shadow: none; max-width: none; padding: 0; }
     .noprint { display: none !important; }
     .cover { padding-top: 96px; break-after: page; page-break-after: always; }
+    nav.toc { break-after: avoid; page-break-after: avoid; }
+    .cast-page { break-after: page; page-break-after: always; }
     a { color: inherit; }
   }
 </style></head><body>
@@ -392,8 +417,11 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   <p class="sub">Transcript of the trial</p>
   ${r.inProgress ? `<p class="progress">Trial in progress — no verdict yet.</p>` : ""}
   <p class="date">${esc(longDate)}</p>
-  <div class="cover-cast">
-    <h2 id="cast">Cast</h2>
+</header>
+<nav class="toc"><div class="toc-title">Contents</div><ol>${
+  toc.map(([id, label]) => `<li><a href="#${id}">${esc(label)}</a></li>`).join("")}
+</ol></nav>
+<section class="cast-page"><h2 id="cast">Cast</h2>
     <table class="cast-table"><thead><tr><th>Person</th><th>Role</th></tr></thead><tbody>${
       r.cast.map((c) =>
         `<tr style="--c:${c.color.light};--speaker-dark:${c.color.dark}">` +
@@ -403,16 +431,12 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
     </tbody></table>
     <p class="legend-note">Each person keeps their colour through the
     transcript. The name and role are always written beside it.</p>
-  </div>
-</header>
-<nav class="toc"><div class="toc-title">Contents</div><ol>${
-  toc.map(([id, label]) => `<li><a href="#${id}">${esc(label)}</a></li>`).join("")}
-</ol></nav>
+  </section>
 <section id="record"><h2>Public record</h2>${paras(r.publicRecord)}</section>
 <section id="exhibits"><h2>Exhibits</h2>${r.exhibits.length
-  ? `<table><thead><tr><th>Exhibit</th><th>First mentioned by</th><th>Day</th></tr></thead>
+  ? `<table><thead><tr><th>Exhibit</th><th>Description</th><th>Released</th></tr></thead>
      <tbody>${r.exhibits.map((e) =>
-       `<tr><td>${esc(e.id)}</td><td>${esc(e.firstMentionedBy)}</td><td>${e.day}</td></tr>`).join("")}
+       `<tr><td>${esc(e.id)}</td><td>${esc(e.description)}</td><td>${esc(e.source)}, Day ${e.day}</td></tr>`).join("")}
      </tbody></table>`
   : "<p>None mentioned yet.</p>"}</section>
 <section id="transcript"><h2>Transcript</h2>`);
@@ -425,13 +449,14 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
         style="--speaker:${t.person.color.light};--speaker-dark:${t.person.color.dark}">
         <header class="who">
         <span class="chip" aria-hidden="true"></span><span class="speaker">${esc(t.person.name)}</span>
-        <span class="role-label">${esc(t.person.roleLabel)}</span>${
+        ${t.person.name === t.person.roleLabel ? "" :
+          `<span class="role-label">${esc(t.person.roleLabel)}</span>`}${
         t.addresseePerson
           ? `<span class="addressee">→ ${esc(t.addresseePerson.name)} ` +
             `<span class="to-role">(${esc(t.addresseePerson.roleLabel)})</span></span>` : ""}
         <span class="seq">Day ${t.day} · No. ${t.seq}</span>
         <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span></header>
-        <div class="words">${paras(t.text)}</div></article>`);
+        <div class="words">${paras(t.kind === "verdict" && r.verdict ? "Verdict delivered — see the Verdict section below." : t.text)}${t.unsupported?.length ? `<p class="unsupported">[Unsupported: exhibit ${esc(t.unsupported.join(", "))} is not in this case.]</p>` : ""}</div></article>`);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
   }
@@ -476,7 +501,9 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
 }
 
 export function reportToJson(r: TrialReport): string {
-  return JSON.stringify({ kind: "aicourt-report", version: 1, report: r }, null, 2);
+  const clean = JSON.parse(JSON.stringify(r, (_k, v) =>
+    typeof v === "string" ? stripMarkdown(v) : v)) as TrialReport;
+  return JSON.stringify({ kind: "aicourt-report", version: 1, report: clean }, null, 2);
 }
 
 export async function reportToDocx(r: TrialReport): Promise<Blob> {
@@ -488,7 +515,7 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   const p = (text: string, bold = false) =>
     children.push(new Paragraph({ children: [new TextRun({ text, bold })] }));
   const body = (text: string) => {
-    for (const para of text.split(/\n{2,}/)) p(para.replace(/\n/g, " "));
+    for (const para of stripMarkdown(text).split(/\n{2,}/)) p(para.replace(/\n/g, " "));
   };
   h(`AI Court — ${r.caseName}`, HeadingLevel.TITLE);
   if (r.inProgress) p("Trial in progress — no verdict yet.", true);
@@ -505,7 +532,7 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   h("Exhibits", HeadingLevel.HEADING_1);
   if (r.exhibits.length)
     for (const e of r.exhibits)
-      p(`${e.id} — first mentioned by ${e.firstMentionedBy}, Day ${e.day}`);
+      p(`${e.id} — ${e.description} (filed: ${e.source}, Day ${e.day})`);
   else p("None mentioned yet.");
   h("Transcript", HeadingLevel.HEADING_1);
   let n = 0;
@@ -520,7 +547,8 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
           color: t.person.color.hex.slice(1) }),
         new TextRun({ text: ` (${t.kind.replace(/_/g, " ")})`, color: "6B6257" }),
       ] }));
-      body(t.text);
+      body(t.kind === "verdict" && r.verdict
+        ? "Verdict delivered — see the Verdict section below." : t.text);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
   }

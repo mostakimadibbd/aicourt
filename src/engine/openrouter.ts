@@ -29,7 +29,8 @@ export const CONTINUE_INSTRUCTION =
 
 /** Word guidance per turn kind: speeches full, answers focused. */
 export function wordLimitForKind(kind: string): number {
-  if (kind === "verdict") return 450;
+  if (kind === "verdict") return 600;
+  if (kind === "evidence_review") return 800;
   if (["opening", "closing", "argument", "accused_speech", "charge"]
     .includes(kind)) return 350;
   return 200;
@@ -46,7 +47,7 @@ export function joinContinuation(partial: string, next: string): string {
   return partial + next;
 }
 
-export interface FreeModel { id: string; name: string }
+export interface FreeModel { id: string; name: string; contextLength?: number | null }
 type FetchFn = typeof fetch;
 
 export function isFreeModel(id: string): boolean {
@@ -61,10 +62,12 @@ export async function listFreeModels(fetchFn: FetchFn = fetch): Promise<FreeMode
   try {
     const res = await fetchFn(`${API}/models`);
     if (!res.ok) return base;
-    const data = (await res.json()) as { data?: { id: string; name?: string }[] };
+    const data = (await res.json()) as { data?: { id: string; name?: string;
+      context_length?: number; top_provider?: { context_length?: number } }[] };
     const free = (data.data ?? [])
       .filter((m) => m.id.endsWith(":free"))
-      .map((m) => ({ id: m.id, name: m.name ?? m.id }))
+      .map((m) => ({ id: m.id, name: m.name ?? m.id,
+        contextLength: m.context_length ?? m.top_provider?.context_length ?? null }))
       .sort((a, b) => a.id.localeCompare(b.id));
     return [...base, ...free];
   } catch {

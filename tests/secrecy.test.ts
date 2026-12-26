@@ -68,7 +68,7 @@ describe("secrecy", () => {
       }
       // The Judge has no private file and receives no secrets at all.
       if (req.agent.role === "judge") {
-        expect(all).toContain("You have no private file.");
+        expect(all).toContain("You have no private information");
       }
       // Day 2's release is invisible during Day 1.
       if (req.step.day === 1) {

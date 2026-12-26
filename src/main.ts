@@ -5,6 +5,7 @@ import JSZip from "jszip";
 import { loadCaseZip, parseCaseFiles } from "./engine/zipLoader";
 import { estimateCalls, estimateDays } from "./engine/plan";
 import { TrialRunner, createMockModel } from "./engine/runner";
+import { budgetForModel } from "./engine/messages";
 import {
   DEFAULT_MODEL, MOCK_MODEL, createOpenRouterModel, listFreeModels,
   testConnection, type FreeModel,
@@ -324,10 +325,14 @@ $("forgetGroqKey").onclick = () => {
 };
 
 function settings(): TrialSettings {
+  const langSel = ($("courtLanguage") as HTMLSelectElement)?.value ?? "auto";
+  const custom = ($("courtLanguageCustom") as HTMLInputElement)?.value.trim();
   return {
-    mode: ($("mode") as HTMLSelectElement)?.value === "full" ? "full" : "short",
+    mode: ($("mode") as HTMLSelectElement)?.value === "full" ? "full"
+      : ($("mode") as HTMLSelectElement)?.value === "standard" ? "standard" : "short",
     objections: ($("optObjections") as HTMLInputElement)?.checked ?? false,
     judgeQuestions: ($("optJudgeQ") as HTMLInputElement)?.checked ?? false,
+    courtLanguage: langSel === "custom" ? (custom || "auto") : langSel,
   };
 }
 function renderSetup() {
@@ -359,8 +364,18 @@ function renderSetup() {
     <label>Trial length
       <select id="mode">
         <option value="short">Short — 1 question per side per person</option>
+        <option value="standard" selected>Standard — 2 questions per side (follow-up)</option>
         <option value="full">Full — up to 6 questions per side</option>
       </select></label>
+    <label>Court language
+      <select id="courtLanguage">
+        <option value="auto">Auto (match the case)</option>
+        <option value="English">English</option>
+        <option value="Bangla">Bangla</option>
+        <option value="custom">Other…</option>
+      </select></label>
+    <label>Other language
+      <input type="text" id="courtLanguageCustom" placeholder="e.g. Hindi"></label>
     <label class="check"><input type="checkbox" id="optObjections">
       <span>Objections and Judge rulings</span></label>
     <label class="check"><input type="checkbox" id="optJudgeQ">
@@ -368,12 +383,15 @@ function renderSetup() {
     <p class="notice" id="estimate"></p>
     <button id="begin">Begin the trial</button>`;
   const update = () => {
-    const calls = estimateCalls(caseData!, settings());
-    const days = estimateDays(calls);
-    $("estimate").textContent =
-      `About ${calls} model calls at most. At the OpenRouter free limit of ` +
-      `50 a day, that is about ${days} day${days > 1 ? "s" : ""}. ` +
-      `Failed calls may also try Groq if its key is saved. Mock (testing only, scripted) is free and instant.`;
+    const base = settings();
+    const lines = (["short", "standard", "full"] as const).map((mode) => {
+      const calls = estimateCalls(caseData!, { ...base, mode });
+      const days = estimateDays(calls);
+      return `${mode[0]!.toUpperCase() + mode.slice(1)}: about ${calls} calls, ` +
+        `about ${days} day${days > 1 ? "s" : ""} at 50/day`;
+    });
+    $("estimate").textContent = lines.join(" · ") +
+      `. Failed calls may also try Groq if its key is saved. Mock (testing only, scripted) is free and instant.`;
   };
   const roleSummary = () => {
     if (provider === "groq") {
@@ -466,7 +484,18 @@ function startActivityTimer() {
   window.clearInterval(activityTimer);
   activityTimer = window.setInterval(renderActivity, 500);
 }
+const budgetForAgent = (agent: { id: string }) => {
+  const chosen = models[agent.id] ?? DEFAULT_MODEL;
+  if (chosen === MOCK_MODEL) return budgetForModel("mock");
+  if (isGroqModel(chosen)) {
+    const ctx = groqModels.find((m) => groqModelId(m.id) === groqModelId(chosen))?.contextLength;
+    return budgetForModel("groq", ctx);
+  }
+  const ctx = freeModels.find((m) => m.id === chosen)?.contextLength;
+  return budgetForModel("openrouter", ctx);
+};
 const runnerCallbacks = {
+  budgetForAgent,
   onProgress: (info: ProgressInfo) => {
     const chosen = models[info.agentId] ?? DEFAULT_MODEL;
     activity = { label: info.agentLabel,
@@ -653,17 +682,22 @@ function renderCourt() {
       style="--speaker:${color.light};--speaker-dark:${color.dark}">
       <header class="who">
         <span class="chip" aria-hidden="true"></span><span class="speaker">${esc(name)}</span>
-        <span class="role-label">${esc(roleLabel(t.role))}</span>${to}
+        ${name === roleLabel(t.role) ? "" : `<span class="role-label">${esc(roleLabel(t.role))}</span>`}${to}
         <span class="seq">Day ${t.day} · No. ${t.seq}</span>
         <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
       </header>
-      <div class="words"><p>${esc(t.text)}</p></div></article>`;
+      <div class="words"><p>${esc(t.text)}</p>${t.unsupported?.length ? `<p class="unsupported">[Unsupported: exhibit ${esc(t.unsupported.join(", "))} is not in this case.]</p>` : ""}</div></article>`;
   }).join("") || `<p class="muted">Press Start. The court will sit.</p>`;
   if (stick) window.scrollTo(0, document.body.scrollHeight);
   $("jump").hidden = stick;
   const exhibits = new Map<string, string>();
-  for (const t of st.turns) for (const m of t.text.matchAll(/\b(E\d+)\b/g))
-    if (!exhibits.has(m[1]!)) exhibits.set(m[1]!, `Day ${t.day}, ${t.label}`);
+  const scanEx = (text: string, day: number) => {
+    for (const sentence of text.split(/(?<=[.!?।…])\s+/))
+      for (const m of sentence.matchAll(/\b(E\d+)\b/g))
+        if (!exhibits.has(m[1]!)) exhibits.set(m[1]!, `${sentence.trim()} (Day ${day})`);
+  };
+  scanEx(caseData.publicRecordStart, 1);
+  for (const d of caseData.days) d.releases.forEach((r) => scanEx(r, d.number));
   $("sheetBody").innerHTML = `
     <h3>Cast</h3>
     <table class="cast-table"><thead><tr><th>Person</th><th>Role</th></tr></thead>
@@ -791,7 +825,7 @@ function renderVerdict() {
         style="--speaker:${color.light};--speaker-dark:${color.dark}">
         <header class="who"><span class="chip" aria-hidden="true"></span>` +
         `<span class="speaker">${esc(judge ? speakerName(judge) : "Judge")}</span> ` +
-        `<span class="role-label">Judge</span> <span class="kind">verdict</span></header>
+        `${judge && speakerName(judge) !== "Judge" ? `<span class="role-label">Judge</span> ` : ""}<span class="kind">verdict</span></header>
         <div class="words"><p>${esc(st.verdict ?? "")}</p></div></article>`;
     })()}</div>
     <h2>The truth</h2>

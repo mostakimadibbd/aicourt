@@ -56,7 +56,7 @@ export interface CaseData {
   scorePoints: string[];
 }
 
-export type TrialMode = "short" | "full";
+export type TrialMode = "short" | "standard" | "full";
 
 export interface TrialSettings {
   mode: TrialMode;
@@ -64,6 +64,8 @@ export interface TrialSettings {
   objections: boolean;
   /** One clarifying Judge question per person heard. Off by default. */
   judgeQuestions: boolean;
+  /** Court language: "auto", "English", "Bangla", or custom text. */
+  courtLanguage?: string;
 }
 
 export const DEFAULT_SETTINGS: TrialSettings = {
@@ -87,6 +89,7 @@ export type StepKind =
   | "recall_choice"
   | "accused_speech"
   | "closing"
+  | "evidence_review"
   | "verdict";
 
 export interface PlanStep {
@@ -123,6 +126,8 @@ export interface Turn {
   /** Who this turn was addressed to (question/answer/objection...). */
   targetId?: string | null;
   targetLabel?: string | null;
+  /** Exhibit IDs cited that are not in the case/releases. */
+  unsupported?: string[];
 }
 
 export interface PrivateMessage {
@@ -157,6 +162,10 @@ export interface TrialState {
   pendingRecall?: PlanStep[];
   /** Plain-word failure notices during the trial, for the report. */
   errors?: string[];
+  /** Record-trimming / half-size notices. UI only, never exported. */
+  trimNotices?: string[];
+  /** Judge evidence list before verdict (public record only). */
+  evidenceList?: string | null;
 }
 
 export interface ChatMessage {

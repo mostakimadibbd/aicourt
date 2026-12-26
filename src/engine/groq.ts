@@ -69,7 +69,7 @@ export function groqPickerId(id: string): string {
   return isGroqModel(id) ? id : GROQ_PREFIX + id;
 }
 
-export interface GroqModel { id: string; name: string }
+export interface GroqModel { id: string; name: string; contextLength?: number | null }
 
 /**
  * Current Groq chat models. Needs the user's key (the models endpoint
@@ -89,15 +89,18 @@ export async function listGroqModels(
     });
     if (!res.ok) return defaults;
     const data = (await res.json()) as {
-      data?: { id: string; active?: boolean }[];
+      data?: { id: string; active?: boolean; context_window?: number;
+        context_length?: number }[];
     };
-    const chat = (data.data ?? [])
+    const rows = (data.data ?? [])
       .filter((m) => m.active !== false)
-      .filter((m) => !/whisper|tts|playai|guard|orpheus/i.test(m.id))
-      .map((m) => groqModelId(m.id));
-    if (!chat.length) return defaults;
-    return sortGroqModelIds([...DEFAULT_GROQ_MODELS, ...chat])
-      .map((id) => ({ id: groqPickerId(id), name: `Groq: ${id}` }));
+      .filter((m) => !/whisper|tts|playai|guard|orpheus/i.test(m.id));
+    if (!rows.length) return defaults;
+    const ctx = new Map(rows.map((m) => [groqModelId(m.id),
+      m.context_window ?? m.context_length ?? null]));
+    return sortGroqModelIds([...DEFAULT_GROQ_MODELS, ...rows.map((m) => groqModelId(m.id))])
+      .map((id) => ({ id: groqPickerId(id), name: `Groq: ${id}`,
+        contextLength: ctx.get(id) ?? null }));
   } catch {
     return defaults;
   }

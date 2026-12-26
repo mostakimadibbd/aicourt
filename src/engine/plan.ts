@@ -10,7 +10,7 @@
 import type { Agent, CaseData, PlanStep, TrialSettings } from "./types";
 
 export function questionsPerSide(settings: TrialSettings): number {
-  return settings.mode === "short" ? 1 : 6;
+  return settings.mode === "short" ? 1 : settings.mode === "standard" ? 2 : 6;
 }
 
 function step(partial: Partial<PlanStep> & Pick<PlanStep, "kind" | "day">): PlanStep {
@@ -59,8 +59,7 @@ export function questioningSteps(
         cycleId,
         instruction:
           `${phase === "cross-examination" ? "Cross-examine" : "Question"} ${target.label} ` +
-          `(question ${i} of up to ${total}). Ask one question only, based on the public ` +
-          `record and your private file. Build or challenge proof: follow up contradictions and the other side's points. If you have no more questions, reply exactly: PASS`,
+          `(question ${i} of up to ${total}). Ask one question only, based on the public record and what you know. Build or challenge proof: follow up contradictions and the other side's points. If you have no more questions, reply exactly: PASS`,
       }),
     );
     if (settings.objections) {
@@ -100,9 +99,9 @@ export function questioningSteps(
         targetId: questionerId,
         groupId,
         cycleId,
-        instruction:
-          `Answer the last question asked of you, truthfully from your private file and ` +
-          `the public record. Give the specific facts that prove or disprove the point. If you do not know, say so. Do not volunteer more.`,
+        instruction: target.role === "police"
+          ? `Answer as the Investigating Officer: what you checked, each exhibit filed (ID, description, source, when), chain of custody, what it proves and does not prove, limits, and what was not checked. Only from what you know and the record; never invent.`
+          : `Answer the last question asked of you, truthfully from what you know and the public record. Give the specific facts that prove or disprove the point. If you do not know, say so. Do not volunteer more.`,
       }),
     );
   }
@@ -251,8 +250,7 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           agentId: "accused",
           instruction:
             "You may now speak in your own defence, or stay silent. To stay silent, " +
-            "reply exactly: PASS. Otherwise speak briefly and truthfully as your " +
-            "private file allows.",
+            "reply exactly: PASS. Otherwise speak briefly and truthfully.",
         }),
         ...privateConsult(day.number, "before the closings"),
         step({
@@ -274,11 +272,23 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
             "show where proof is weak, contradictory or leaves reasonable doubt. Do not invent facts.",
         }),
         step({
+          kind: "evidence_review",
+          day: day.number,
+          agentId: "judge",
+          instruction:
+            "Before deciding, review ALL the evidence. List every important fact " +
+            "from the public record: record number, who said it, the fact, and whether " +
+            "it supports, weakens, or is neutral to the charge. Then give a timeline " +
+            "comparing every stated time in order, noting gaps and contradictions. " +
+            "Do not give a verdict yet. Do not omit testimony because it is early.",
+        }),
+        step({
           kind: "verdict",
           day: day.number,
           agentId: "judge",
           instruction:
-            "Give your verdict now, in up to about 450 words, with no predetermined result: decide who committed the act " +
+            "Answer every item in your evidence list above, one by one. Never say evidence is missing if it is on that list. " +
+            "Give your verdict now, in up to about 600 words, with no predetermined result: decide who committed the act " +
             "only from evidence proved in the public record. Speak fully and complete every sentence. Use exactly this form:\n" +
             "Verdict: Guilty\nor\nVerdict: Not guilty\nor\nVerdict: Not proven\n" +
             "Who committed the act (from the evidence): name the person, or 'not proven'.\n" +

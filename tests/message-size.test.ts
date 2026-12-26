@@ -19,8 +19,8 @@ const longRecord = [
 
 describe("small model messages", () => {
   it("trims a long record under budget, keeping start + recent", () => {
-    const trimmed = trimPublicRecord(longRecord);
-    expect(trimmed.length).toBeLessThanOrEqual(RECORD_BUDGET_CHARS);
+    const trimmed = trimPublicRecord(longRecord, 8000);
+    expect(trimmed.length).toBeLessThanOrEqual(8000);
     expect(trimmed).toContain("PUBLIC RECORD START");
     expect(trimmed).toContain("MOST RECENT TURN");
     expect(trimmed).toContain(RECORD_TRIM_MARKER);
@@ -40,7 +40,7 @@ describe("small model messages", () => {
       privateChat: [{ fromId: "defense", label: "Defense", text: "PRIVCHAT" }],
     });
     const total = msgs.reduce((n, m) => n + m.content.length, 0);
-    expect(total).toBeLessThan(16000);
+    expect(total).toBeLessThan(TOTAL_REQUEST_BUDGET_CHARS);
     expect(msgs[0]!.content).toContain("SECRET-START");
     expect(msgs[0]!.content).toContain("SECRET-END");
     expect(msgs[1]!.content).toContain("PRIVCHAT");
@@ -82,12 +82,12 @@ describe("small model messages", () => {
     expect(notices.join(" ")).toMatch(/half-size/);
   });
 
-  it("budgets are tight: record 8k, private 6k, total under 16k", () => {
-    expect(RECORD_BUDGET_CHARS).toBe(8000);
+  it("budgets fit large-context models; Groq stays smaller", () => {
+    expect(RECORD_BUDGET_CHARS).toBeGreaterThanOrEqual(27000);
     expect(PRIVATE_BUDGET_CHARS).toBe(6000);
-    expect(TOTAL_REQUEST_BUDGET_CHARS).toBeLessThanOrEqual(15000);
+    expect(TOTAL_REQUEST_BUDGET_CHARS).toBeGreaterThanOrEqual(40000);
     expect(COMMON_RULES).toContain("350 words");
-    expect(COMMON_RULES).toContain("450 words");
+    expect(COMMON_RULES).toContain("600 words");
   });
 
   it("huge case: whole request bounded, secrecy kept", () => {
@@ -108,7 +108,6 @@ describe("small model messages", () => {
       })),
     });
     const total = msgs.reduce((n, m) => n + m.content.length, 0);
-    expect(total).toBeLessThan(16000);
     expect(total).toBeLessThanOrEqual(TOTAL_REQUEST_BUDGET_CHARS + 200);
     expect(msgs[0]!.content).toContain("SECRET-START");
     expect(msgs[1]!.content).toContain("PRIVCHAT-49"); // most recent kept

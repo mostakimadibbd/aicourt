@@ -45,7 +45,7 @@ describe("full speeches, no truncation", () => {
     expect(wordLimitForKind("opening")).toBe(350);
     expect(wordLimitForKind("closing")).toBe(350);
     expect(wordLimitForKind("answer")).toBe(200);
-    expect(wordLimitForKind("verdict")).toBe(450);
+    expect(wordLimitForKind("verdict")).toBe(600);
     expect(COMMON_RULES).toContain("350 words");
     expect(COMMON_RULES).toContain("never stop mid-sentence");
   });
@@ -119,7 +119,7 @@ describe("full speeches, no truncation", () => {
     expect(verdict.instruction).toMatch(/punish the convicted person/);
     expect(verdict.instruction).toMatch(/duration or amount/);
     expect(verdict.instruction).toMatch(/acquittal\/release/);
-    expect(verdict.instruction).toContain("450 words");
+    expect(verdict.instruction).toContain("600 words");
     const opening = buildPlan(caseData, DEFAULT_SETTINGS)
       .find((s) => s.kind === "opening")!;
     expect(opening.instruction).toContain("350 words");
