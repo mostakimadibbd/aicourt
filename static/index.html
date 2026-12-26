@@ -606,7 +606,7 @@ $("startBtn").onclick=async()=>{
     connectLive();
     const poll=setInterval(async()=>{
       if(!runData){clearInterval(poll);return;}
-      const r=await apiJson("/api/runs/"+runData.run_id).catch(()=>null);
+      const r=await apiJson("/api/runs/"+runData.run_id+"/next",{method:"POST"}).catch(()=>null);
       if(!r)return;showRun(r);applyFilter();
       if(r.status==="completed"){clearInterval(poll);showPage("result");
         toast("🔨 Verdict delivered!");}
