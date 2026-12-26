@@ -89,6 +89,12 @@ def _mock_reply(messages: list[dict]) -> str:
     system, user = messages[0]["content"], messages[1]["content"]
     task = user.split("YOUR TASK NOW\n")[-1]
     low = task.lower()
+    if "object to the question" in low:
+        return "NO OBJECTION"
+    if "rule on the objection" in low:
+        return "Overruled. The witness will answer."
+    if "clarifying question" in low:
+        return "To be clear for the record: what exactly did you personally observe?"
     if "recall" in low and "name up to two" in low:
         names = re.findall(r"(?m)^- (.+)$", task)
         return ", ".join(names[:2]) if names else "PASS"

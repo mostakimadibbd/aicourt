@@ -162,8 +162,10 @@ def extract_public_record(readme: str) -> str:
     """Only the PUBLIC RECORD paragraph of 00_README.txt enters the record."""
     lines = readme.splitlines()
     for i, line in enumerate(lines):
-        if re.match(r"(?i)^\s*#*\s*public\s+record\s*:?\s*(.*)$", line):
-            rest = re.match(r"(?i)^\s*#*\s*public\s+record\s*:?\s*(.*)$", line).group(1).strip()
+        hm = re.match(r"(?i)^\s*#*\s*public\s+record(?:\s+at\s+(?:the\s+)?start)?\s*:\s*(.*)$", line) \
+            or re.match(r"(?i)^\s*#*\s*public\s+record\s*$", line)
+        if hm:
+            rest = (hm.group(1) if hm.lastindex else "").strip()
             para = [rest] if rest else []
             for nxt in lines[i + 1:]:
                 if not nxt.strip():
@@ -316,7 +318,7 @@ def parse_day_releases(text: str, agents: list[Agent]) -> tuple[list[Day], int |
         hear_part = None
         m = re.search(r"(?i)\b(hear|hearing|call)\b[:\s]+(.+)$", line)
         public_part = line
-        if m and (m.start() == 0 or line[m.start() - 1] in ".;"):
+        if m and (m.start() == 0 or line[:m.start()].rstrip().endswith((".", ";", ":"))):
             hear_part = m.group(2).strip().rstrip(".")
             public_part = line[:m.start()].strip(" .;")
         public_part = re.sub(r"(?i)^(public|release|released|exhibit|announcement)\s*:\s*", "", public_part).strip()

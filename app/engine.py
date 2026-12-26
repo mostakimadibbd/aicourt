@@ -15,20 +15,36 @@ from .prompts import load_prompts
 QUESTIONS = {"short": 1, "full": 6}
 
 
-def _hearing_steps(day: int, witness_id: str, limit: int, recall: bool = False) -> list[dict]:
+DEFAULT_SETTINGS = {"objections": True, "judge_questions": True, "jury": False}
+
+
+def _hearing_steps(day: int, witness_id: str, limit: int, recall: bool = False,
+                   settings: dict | None = None) -> list[dict]:
+    settings = {**DEFAULT_SETTINGS, **(settings or {})}
     steps = []
     for side in ("prosecutor", "defense"):
+        phase = "examination" if side == "prosecutor" else "cross-examination"
+        other = "defense" if side == "prosecutor" else "prosecutor"
         for q in range(1, limit + 1):
-            steps.append({"type": "question", "day": day, "agent": side,
-                          "witness": witness_id, "side": side, "q": q, "limit": limit,
-                          "recall": recall})
-            steps.append({"type": "answer", "day": day, "agent": witness_id,
-                          "witness": witness_id, "side": side, "q": q, "limit": limit,
-                          "recall": recall})
+            base = {"day": day, "witness": witness_id, "side": side, "q": q,
+                    "limit": limit, "recall": recall, "phase": phase}
+            steps.append({"type": "question", "agent": side, **base})
+            if settings["objections"]:
+                steps.append({"type": "objection", "agent": other, **base})
+                steps.append({"type": "ruling", "agent": "judge", **base})
+            steps.append({"type": "answer", "agent": witness_id, **base})
+    if settings["judge_questions"]:
+        steps.append({"type": "judge_question", "day": day, "agent": "judge",
+                      "witness": witness_id, "side": "judge", "q": 1, "limit": 1,
+                      "recall": recall, "phase": "judge"})
+        steps.append({"type": "answer", "day": day, "agent": witness_id,
+                      "witness": witness_id, "side": "judge", "q": 1, "limit": 1,
+                      "recall": recall, "phase": "judge"})
     return steps
 
 
-def build_plan(case: Case, mode: str) -> list[dict]:
+def build_plan(case: Case, mode: str, settings: dict | None = None) -> list[dict]:
+    settings = {**DEFAULT_SETTINGS, **(settings or {})}
     limit = QUESTIONS[mode]
     plan: list[dict] = []
     last_day = case.days[-1].number
@@ -41,7 +57,7 @@ def build_plan(case: Case, mode: str) -> list[dict]:
             plan.append({"type": "opening", "day": 1, "agent": "prosecutor"})
             plan.append({"type": "opening", "day": 1, "agent": "defense"})
         for witness_id in day.hear:
-            plan += _hearing_steps(day.number, witness_id, limit)
+            plan += _hearing_steps(day.number, witness_id, limit, settings=settings)
         if case.recall_day == day.number:
             plan.append({"type": "recall_choice", "day": day.number, "agent": "prosecutor"})
             plan.append({"type": "recall_choice", "day": day.number, "agent": "defense"})
@@ -51,16 +67,18 @@ def build_plan(case: Case, mode: str) -> list[dict]:
             plan.append({"type": "private", "day": day.number, "agent": "accused", "phase": "before closing"})
             plan.append({"type": "closing", "day": day.number, "agent": "prosecutor"})
             plan.append({"type": "closing", "day": day.number, "agent": "defense"})
-            plan.append({"type": "verdict", "day": day.number, "agent": "judge"})
+            plan.append({"type": "verdict", "day": day.number,
+                             "agent": "jury" if settings["jury"] else "judge"})
     return plan
 
 
-def estimate_calls(case: Case, mode: str) -> int:
+def estimate_calls(case: Case, mode: str, settings: dict | None = None) -> int:
     """Upper-bound model calls (PASS replies and empty recalls use fewer)."""
-    plan = build_plan(case, mode)
+    plan = build_plan(case, mode, settings)
     calls = sum(1 for s in plan if s["agent"])
-    if case.recall_day:  # each side may recall 2 witnesses, questioned by both sides
-        calls += 2 * 2 * 2 * QUESTIONS[mode] * 2
+    if case.recall_day:
+        per_witness = len(_hearing_steps(1, "witness_x", QUESTIONS[mode], settings=settings))
+        calls += 4 * per_witness
     return calls
 
 
@@ -85,9 +103,20 @@ def _instruction(case: Case, step: dict) -> str:
     if kind == "question":
         w = case.agent(step["witness"])
         recall = " (recalled witness)" if step.get("recall") else ""
-        return (f"You are questioning {w.label}{recall}. This is question {step['q']} of {step['limit']} "
+        return (f"This is {step.get('phase','questioning')}. You are questioning {w.label}{recall}. "
+                f"This is question {step['q']} of {step['limit']} "
                 f"for your side. Ask ONE short, sharp question. Follow up on contradictions, gaps "
                 f"in time, and evidence IDs already in the record. Or reply with exactly: PASS")
+    if kind == "objection":
+        return ("You may object to the question just asked, only on one ground: leading, "
+                "hearsay, speculation, or irrelevant. To object reply exactly: "
+                "OBJECTION: <ground> — <one short reason>. Otherwise reply exactly: NO OBJECTION")
+    if kind == "ruling":
+        return ("Rule on the objection just made. Reply starting with exactly 'Sustained.' "
+                "or 'Overruled.' plus one short sentence. If sustained, the question is not answered.")
+    if kind == "judge_question":
+        w = case.agent(step["witness"])
+        return f"Ask {w.label} ONE clarifying question about their evidence. Output only the question."
     if kind == "answer":
         return "Answer only the question just asked to you in the public record. If you do not know, say \"I don't know.\""
     if kind == "accused_speech":
@@ -111,10 +140,11 @@ def _is_pass(text: str) -> bool:
 
 
 def _verdict_label(text: str) -> str:
-    low = text.lower()
-    if "not guilty" in low:
+    m = re.search(r"(?im)^\s*verdict\s*:\s*(.+)$", text)
+    line = (m.group(1) if m else text.splitlines()[0] if text else "").lower()
+    if "not guilty" in line:
         return "Not guilty"
-    if "guilty" in low:
+    if "guilty" in line:
         return "Guilty"
     return "Unclear — read the verdict"
 
@@ -141,7 +171,20 @@ def _parse_recall(case: Case, text: str) -> list[str]:
 
 def next_turn(run_id: str, user_key: str | None = None,
               allow_server_key: bool = False) -> dict:
-    """Execute exactly one step. Returns the run state summary."""
+    """One step at a time per trial (database lock, two tabs cannot race)."""
+    import uuid
+    token = uuid.uuid4().hex
+    if not db.acquire_lock(run_id, token):
+        return {"status": "running", "done": False, "busy": True,
+                "error": "Another turn is already running for this trial."}
+    try:
+        return _next_turn_locked(run_id, user_key, allow_server_key)
+    finally:
+        db.release_lock(run_id, token)
+
+
+def _next_turn_locked(run_id: str, user_key: str | None = None,
+                      allow_server_key: bool = False) -> dict:
     run = db.get_run(run_id)
     if not run:
         raise KeyError("run not found")
@@ -155,7 +198,14 @@ def next_turn(run_id: str, user_key: str | None = None,
     turns = db.get_turns(run_id)
     while pointer < len(plan):
         step = plan[pointer]
-        if step["type"] == "answer" or (step["type"] == "question" and step["q"] > 1):
+        last = turns[-1] if turns else None
+        if step["type"] == "ruling" and last and last["kind"] == "objection" \
+                and "no objection" in last["text"].lower():
+            pointer += 1; continue
+        if step["type"] == "answer" and last and last["kind"] == "ruling" \
+                and last["text"].strip().lower().startswith("sustained"):
+            pointer += 1; continue
+        if step["type"] in ("answer", "objection", "ruling") or (step["type"] == "question" and step["q"] > 1):
             # A PASS ends this side's questioning of this witness: skip the
             # answer and any remaining questions, spending no model call.
             # The PASS must be the latest turn (skips add no turns), so a
@@ -185,8 +235,12 @@ def next_turn(run_id: str, user_key: str | None = None,
                 db.add_turn(run_id, day.number, "Clerk", "clerk", "release",
                             "Today is the recall day: each side may recall up to two witnesses.")
         else:
-            agent = case.agent(step["agent"])
-            model = run["models"][agent.id]
+            if step["agent"] == "jury":
+                from .case_zip import Agent
+                agent = Agent("jury", "judge", "Jury", None, None)
+            else:
+                agent = case.agent(step["agent"])
+            model = run["models"].get(agent.id) or run["models"].get("judge", "mock")
             private_chat = db.get_private(run_id) if agent.role in ("defense", "accused") else None
             messages = model_client.build_messages(
                 agent, public_record(run_id), private_chat,
@@ -213,7 +267,8 @@ def next_turn(run_id: str, user_key: str | None = None,
                 new_steps: list[dict] = []
                 for witness_id in chosen:
                     new_steps += _hearing_steps(step["day"], witness_id,
-                                                QUESTIONS[run["mode"]], recall=True)
+                                                QUESTIONS[run["mode"]], recall=True,
+                                                settings=run.get("settings"))
                 plan[insert_at:insert_at] = new_steps
             elif step["type"] == "accused_speech" and _is_pass(reply):
                 db.add_turn(run_id, step["day"], "Clerk", "clerk", "note",
@@ -233,7 +288,9 @@ def next_turn(run_id: str, user_key: str | None = None,
 
     pointer += 1
     done = pointer >= len(plan)
-    db.update_run(run_id, status="completed" if done else "running",
-                  pointer=pointer, plan=plan, error=None)
-    return {"status": "completed" if done else "running", "done": done,
-            "pointer": pointer, "total_steps": len(plan)}
+    fresh = db.get_run(run_id)
+    paused = bool(fresh and fresh.get("pause_requested")) and not done
+    db.update_run(run_id, status="completed" if done else "paused" if paused else "running",
+                  pointer=pointer, plan=plan, error=None, pause_requested=0)
+    return {"status": "completed" if done else "paused" if paused else "running",
+            "done": done, "pointer": pointer, "total_steps": len(plan)}

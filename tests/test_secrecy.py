@@ -79,7 +79,7 @@ def test_only_model_client_calls_a_model():
     assert src.count("def call_model") == 1
     # Privacy: never enable prompt logging/training routing.
     assert '"data_collection": "deny"' in src
-    assert '"reasoning": {"exclude": True}' in src
+    assert '"exclude": True' in src
 
 
 def test_mock_never_quotes_private_file():

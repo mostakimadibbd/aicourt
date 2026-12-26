@@ -139,3 +139,35 @@ python -m pytest tests/ -q
 Tests cover ZIP mapping/errors, secrecy (including capturing every
 request in a full mock trial), trial order/PASS/recall/private chat,
 resume, sealed truth, scoring and transcript download.
+
+## Automatic trials, hosting, and the database
+
+Pressing **Start** runs the trial in a server-side background worker:
+it retries rate limits/timeouts/empty replies with growing delays,
+switches a stuck role to another free model (noted in the trial log),
+waits through the daily free limit (resets midnight UTC) and resumes
+by itself, and resumes unfinished trials after a server restart.
+Visitor API keys are kept in server memory only — never written to
+disk; after a restart the page asks for the key again.
+
+**Hosting options (choose before relying on auto-trials):**
+- **Your own computer (free):** `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+  Permanent database, worker runs while the computer is on.
+- **Always-on host (small cost):** e.g. a $4–6/month VPS or a paid
+  always-on web service. Permanent disk + worker. Set `AICOURT_DB_PATH`
+  to a persistent path, `OPENROUTER_API_KEY`, `AICOURT_ACCESS_CODE`.
+- **Vercel (current, free):** serverless — the worker only runs while
+  requests keep arriving and `/tmp` storage is temporary, so trials can
+  vanish between visits. Fine for demos, not for unattended trials.
+
+**Database:** SQLite. Locally `data/aicourt.db`; on Vercel
+`/tmp/aicourt.db` (temporary). Tables: `cases`, `runs`, `turns`,
+`private_messages`, `api_calls`. View it with DB Browser for SQLite,
+`sqlite3 data/aicourt.db ".tables"`, or the owner-only
+**🗄️ View database** button on the Cases page. It contains private
+files and the TRUTH — never share or commit it.
+
+Each visitor only sees their own cases/trials (browser visitor ID);
+the owner code sees everything. Screens: Cases · Setup · Courtroom ·
+Result, with live transcript (SSE), search/filter, exhibits, optional
+objections/Judge questions/jury in Setup.

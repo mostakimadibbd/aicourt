@@ -52,6 +52,14 @@ def connect() -> sqlite3.Connection:
         id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, model TEXT,
         day_utc TEXT, created_at TEXT);
     """)
+    for table, col, typ in [("cases","owner_id","TEXT"),("runs","owner_id","TEXT"),
+                            ("runs","settings","TEXT"),("runs","lock_owner","TEXT"),
+                            ("runs","lock_at","REAL"),("runs","pause_requested","INTEGER"),
+                            ("runs","wait_until","TEXT"),("runs","log","TEXT")]:
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+        if col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    conn.commit()
     return conn
 
 
@@ -78,10 +86,10 @@ def _all(sql: str, params=()):
 
 
 # --- cases ---------------------------------------------------------------
-def save_case(case_dict: dict) -> str:
+def save_case(case_dict: dict, owner_id: str = "") -> str:
     case_id = uuid.uuid4().hex[:12]
-    _exec("INSERT INTO cases VALUES (?,?,?,?)",
-          (case_id, case_dict["name"], now(), json.dumps(case_dict)))
+    _exec("INSERT INTO cases (id,name,created_at,data,owner_id) VALUES (?,?,?,?,?)",
+          (case_id, case_dict["name"], now(), json.dumps(case_dict), owner_id))
     return case_id
 
 
@@ -93,44 +101,73 @@ def get_case(case_id: str) -> dict | None:
     return row
 
 
-def list_cases() -> list[dict]:
-    return _all("SELECT id, name, created_at FROM cases ORDER BY created_at DESC")
+def list_cases(owner_id: str | None = None) -> list[dict]:
+    if owner_id is None:
+        return _all("SELECT id, name, created_at FROM cases ORDER BY created_at DESC")
+    return _all("SELECT id, name, created_at FROM cases WHERE owner_id=? ORDER BY created_at DESC",
+                (owner_id,))
 
 
 # --- runs ----------------------------------------------------------------
-def create_run(case_id: str, mode: str, models: dict, plan: list) -> str:
+def create_run(case_id: str, mode: str, models: dict, plan: list,
+               owner_id: str = "", settings: dict | None = None) -> str:
     run_id = uuid.uuid4().hex[:12]
-    _exec("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    _exec("""INSERT INTO runs (id,case_id,status,mode,models,plan,pointer,verdict,
+             verdict_label,error,score,created_at,updated_at,owner_id,settings,log)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (run_id, case_id, "ready", mode, json.dumps(models), json.dumps(plan),
-           0, None, None, None, json.dumps({}), now(), now()))
+           0, None, None, None, json.dumps({}), now(), now(), owner_id,
+           json.dumps(settings or {}), json.dumps([])))
     return run_id
+
+
+def acquire_lock(run_id: str, token: str, stale_after: float = 180) -> bool:
+    import time as _time
+    cur = _exec("""UPDATE runs SET lock_owner=?, lock_at=? WHERE id=?
+                   AND (lock_owner IS NULL OR lock_at < ?)""",
+                (token, _time.time(), run_id, _time.time() - stale_after))
+    return cur.rowcount == 1
+
+
+def release_lock(run_id: str, token: str):
+    _exec("UPDATE runs SET lock_owner=NULL WHERE id=? AND lock_owner=?", (run_id, token))
+
+
+def append_log(run_id: str, message: str):
+    row = _one("SELECT log FROM runs WHERE id=?", (run_id,))
+    log = json.loads(row["log"] or "[]") if row else []
+    log.append({"at": now(), "message": message})
+    _exec("UPDATE runs SET log=? WHERE id=?", (json.dumps(log[-50:]), run_id))
 
 
 def get_run(run_id: str) -> dict | None:
     row = _one("SELECT * FROM runs WHERE id=?", (run_id,))
     if not row:
         return None
-    for f in ("models", "plan", "score"):
-        row[f] = json.loads(row[f])
+    for f in ("models", "plan", "score", "settings", "log"):
+        row[f] = json.loads(row.get(f) or ("{}" if f in ("models","score","settings") else "[]"))
     return row
 
 
 def update_run(run_id: str, **fields):
     fields["updated_at"] = now()
-    for f in ("models", "plan", "score"):
+    for f in ("models", "plan", "score", "settings", "log"):
         if f in fields:
             fields[f] = json.dumps(fields[f])
     cols = ", ".join(f"{k}=?" for k in fields)
     _exec(f"UPDATE runs SET {cols} WHERE id=?", (*fields.values(), run_id))
 
 
-def list_runs() -> list[dict]:
-    rows = _all("""SELECT r.*, c.name AS case_name FROM runs r
-                   JOIN cases c ON c.id = r.case_id
-                   ORDER BY r.created_at DESC LIMIT 100""")
+def list_runs(owner_id: str | None = None) -> list[dict]:
+    where = "" if owner_id is None else "WHERE r.owner_id=?"
+    params = () if owner_id is None else (owner_id,)
+    rows = _all(f"""SELECT r.*, c.name AS case_name FROM runs r
+                   JOIN cases c ON c.id = r.case_id {where}
+                   ORDER BY r.created_at DESC LIMIT 100""", params)
     for r in rows:
         r["models"] = json.loads(r["models"])
         r["score"] = json.loads(r["score"])
+        r.pop("settings", None); r.pop("log", None)
         r.pop("plan", None)
     return rows
 
