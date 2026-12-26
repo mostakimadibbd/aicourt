@@ -58,6 +58,9 @@ let running = false;
 let activity: { label: string; provider: string; model: string; attempt: number;
   startedAt: number; privateConsultation: boolean } | null = null;
 let activityTimer: number | undefined;
+let renderedTurns = 0;
+let renderedDay = 0;
+let renderedCase = "";
 
 document.body.innerHTML = `
 <main>
@@ -664,30 +667,51 @@ function renderCourt() {
     wireExport("court");
   }
   const stick = nearBottom();
-  let day = 0;
-  $("transcript").innerHTML = st.turns.map((t) => {
-    const head = t.day !== day ? `<h3 class="dayhead">Day ${t.day}</h3>` : "";
-    day = t.day;
+  const transcriptEl = $("transcript");
+  const turnHtml = (t: (typeof st.turns)[number], prevDay: number) => {
+    const head = t.day !== prevDay ? `<h3 class="dayhead">Day ${t.day}</h3>` : "";
     const agent = caseData!.agents.find((a) => a.id === t.agentId);
     const target = caseData!.agents.find((a) => a.id === t.targetId);
     const color = agent ? agentColor(agent) : CLERK_COLOR;
     const name = agent ? speakerName(agent) : t.label;
     const to = target && target.id !== t.agentId
-      ? `<span class="addressee">→ ${esc(speakerName(target))} ` +
+      ? `<span class="addressee">\u2192 ${esc(speakerName(target))} ` +
         `<span class="to-role">(${esc(roleLabel(target.role))})</span></span>`
       : t.targetLabel && t.targetLabel !== t.label
-        ? `<span class="addressee">→ ${esc(t.targetLabel)}</span>` : "";
+        ? `<span class="addressee">\u2192 ${esc(t.targetLabel)}</span>` : "";
     return `${head}<article class="turn role-${t.role}${t.kind === "verdict" ? " verdict" : ""}"
       data-role="${t.role}"${t.agentId ? ` data-speaker-id="${esc(t.agentId)}"` : ""}
       style="--speaker:${color.light};--speaker-dark:${color.dark}">
       <header class="who">
         <span class="chip" aria-hidden="true"></span><span class="speaker">${esc(name)}</span>
         ${name === roleLabel(t.role) ? "" : `<span class="role-label">${esc(roleLabel(t.role))}</span>`}${to}
-        <span class="seq">Day ${t.day} · No. ${t.seq}</span>
+        <span class="seq">Day ${t.day} \u00b7 No. ${t.seq}</span>
         <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
       </header>
       <div class="words"><p>${esc(t.text)}</p>${t.unsupported?.length ? `<p class="unsupported">[Unsupported: exhibit ${esc(t.unsupported.join(", "))} is not in this case.]</p>` : ""}</div></article>`;
-  }).join("") || `<p class="muted">Press Start. The court will sit.</p>`;
+  };
+  // Append-only: re-rendering 500 turns each turn janks the phone.
+  if (renderedCase !== caseData.name || st.turns.length < renderedTurns) {
+    renderedCase = caseData.name; renderedTurns = 0; renderedDay = 0;
+    transcriptEl.innerHTML = "";
+  }
+  if (!st.turns.length) {
+    if (renderedTurns !== -1) {
+      transcriptEl.innerHTML = `<p class="muted">Press Start. The court will sit.</p>`;
+      renderedTurns = -1;
+    }
+  } else {
+    if (renderedTurns === -1) { transcriptEl.innerHTML = ""; renderedTurns = 0; }
+    if (st.turns.length > renderedTurns) {
+      let html = "";
+      for (let i = renderedTurns; i < st.turns.length; i++) {
+        html += turnHtml(st.turns[i]!, renderedDay);
+        renderedDay = st.turns[i]!.day;
+      }
+      transcriptEl.insertAdjacentHTML("beforeend", html);
+      renderedTurns = st.turns.length;
+    }
+  }
   if (stick) window.scrollTo(0, document.body.scrollHeight);
   $("jump").hidden = stick;
   const exhibits = new Map<string, string>();

@@ -13,7 +13,7 @@ import type { ModelFn, ModelRequest } from "./types";
 export const DEFAULT_MODEL = "openrouter/free";
 export const MOCK_MODEL = "mock";
 const API = "https://openrouter.ai/api/v1";
-export const HARD_TIMEOUT_MS = 45000;
+export const HARD_TIMEOUT_MS = 35000;
 export const MAX_TRIES_PER_MODEL = 2;
 export const MAX_MODELS_PER_TURN = 2;
 /** Output budget: Bangla/non-Latin scripts use far more tokens per
@@ -176,6 +176,27 @@ function plainHttpMessage(status: number, serverMsg: string, model: string): Mod
   return new ModelError(`OpenRouter error ${status}: ${serverMsg}`, "http", status);
 }
 
+/** Sliding-window rate limiter: at most maxPerWindow call starts in
+ * any windowMs, plus a minimum start-to-start spacing. If the last
+ * call took longer than the spacing, no extra wait is added. */
+export class SlidingWindowLimiter {
+  private starts: number[] = [];
+  constructor(private maxPerWindow: number, private windowMs: number,
+    private minSpacingMs: number) {}
+  /** Milliseconds to wait before a call may start at time `now`. */
+  waitMs(now: number): number {
+    this.starts = this.starts.filter((t) => now - t < this.windowMs);
+    let wait = 0;
+    const last = this.starts[this.starts.length - 1];
+    if (last !== undefined) wait = Math.max(wait, last + this.minSpacingMs - now);
+    if (this.starts.length >= this.maxPerWindow)
+      wait = Math.max(wait, this.starts[0]! + this.windowMs - now);
+    return Math.max(0, wait);
+  }
+  record(now: number): void { this.starts.push(now); }
+  get count(): number { return this.starts.length; }
+}
+
 export interface OpenRouterOptions {
   apiKey: string;
   models: Record<string, string>;
@@ -191,20 +212,22 @@ export interface OpenRouterOptions {
 export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
   const fetchFn = opts.fetchFn ?? fetch;
   const now = opts.now ?? Date.now;
-  const spacing = opts.minSpacingMs ?? 3200;
+  const spacing = opts.minSpacingMs ?? 3050;
   const timeoutMs = opts.timeoutMs ?? HARD_TIMEOUT_MS;
   const fallbacks = opts.fallbacks ?? [DEFAULT_MODEL];
-  let lastCallAt = 0;
+  // OpenRouter free: ~20 requests/minute. 19/window + 3.05s spacing
+  // keeps us safely under it; slow calls add no extra wait.
+  const limiter = new SlidingWindowLimiter(19, 60000, spacing);
   let queue: Promise<unknown> = Promise.resolve();
 
   async function rawCall(
     model: string, req: ModelRequest,
     messages: ModelRequest["messages"],
   ): Promise<{ text: string; finishReason: string | null }> {
-    const wait = lastCallAt + spacing - now();
+    const wait = limiter.waitMs(now());
     if (wait > 0) await abortableSleep(wait, req.signal, opts.sleep);
     if (req.signal?.aborted) throw aborted();
-    lastCallAt = now();
+    limiter.record(now());
 
     // One controller for the whole request: headers AND body.
     const ctrl = new AbortController();
@@ -337,7 +360,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
           const moreTries = attempt < MAX_TRIES_PER_MODEL;
           const moreModels = mi < chain.length - 1;
           if (moreTries || moreModels) {
-            const delay = Math.min(15000, 3000 * 2 ** (attempt - 1));
+            const delay = attempt === 1 ? 2000 : 5000;
             opts.onNotice?.(
               `${req.agent.label}: attempt ${attempt} on ${model} failed` +
               `${lastError.status ? ` (error ${lastError.status})` : ""}. ` +

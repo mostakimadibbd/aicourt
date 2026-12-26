@@ -5,7 +5,7 @@
 // The user's own Groq key is passed in by the UI and kept on the
 // device only; it is never stored in code, logged, or shown.
 //
-// Same protections as OpenRouter: hard 45s timeout covering headers
+// Same protections as OpenRouter: hard 35s timeout covering headers
 // AND body, at most 2 tries per model and 2 models per turn, every
 // attempt/failure reported at once, Pause aborts fetch and waits,
 // plain-word errors with status codes, think-tags stripped, word cap.
@@ -146,12 +146,13 @@ export interface GroqOptions {
 export function createGroqModel(opts: GroqOptions): ModelFn {
   const fetchFn = opts.fetchFn ?? fetch;
   const now = opts.now ?? Date.now;
-  // Stay under typical free-tier request rates (~30/min).
-  const spacing = opts.minSpacingMs ?? 2100;
+  // Groq free allows far more requests/min than OpenRouter; limits
+  // are per model, so spacing is per model and rotation spreads load.
+  const spacing = opts.minSpacingMs ?? 700;
   const timeoutMs = opts.timeoutMs ?? HARD_TIMEOUT_MS;
   const fallbacks = sortGroqModelIds(
     opts.fallbacks?.length ? opts.fallbacks : DEFAULT_GROQ_MODELS);
-  let lastCallAt = 0;
+  const lastCallByModel = new Map<string, number>();
   let queue: Promise<unknown> = Promise.resolve();
 
   async function rawCall(
@@ -162,10 +163,11 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
       throw new ModelError(
         "No Groq key saved. Paste your Groq key on the Case screen, " +
         "or use OpenRouter / Mock.", "auth");
-    const wait = lastCallAt + spacing - now();
+    const last = lastCallByModel.get(model);
+    const wait = last === undefined ? 0 : last + spacing - now();
     if (wait > 0) await abortableSleep(wait, req.signal, opts.sleep);
     if (req.signal?.aborted) throw aborted();
-    lastCallAt = now();
+    lastCallByModel.set(model, now());
 
     // One controller for the whole request: headers AND body.
     const ctrl = new AbortController();
@@ -258,10 +260,23 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
   async function callWithRetry(req: ModelRequest): Promise<string> {
     const chosen = opts.models[req.agent.id] ?? "";
     const chosenId = groqModelId(chosen);
-    const chain = (isGroqModel(chosen) && chosenId !== "auto"
+    const explicit = isGroqModel(chosen) && chosenId !== "auto";
+    let ordered = explicit
       ? [chosenId, ...fallbacks.filter((f) => f !== chosenId)]
-      : [...fallbacks]
-    ).slice(0, opts.maxModelsPerTurn ?? MAX_MODELS_PER_TURN);
+      : [...fallbacks];
+    if (!explicit) {
+      // Fast model for short routine turns, strong model for
+      // speeches / verdict / evidence review.
+      const strong = ["opening", "closing", "argument",
+        "accused_speech", "charge", "verdict", "evidence_review"]
+        .includes(req.step.kind);
+      const want = strong ? "llama-3.3-70b-versatile"
+        : "llama-3.1-8b-instant";
+      if (ordered.includes(want))
+        ordered = [want, ...ordered.filter((f) => f !== want)];
+    }
+    const chain = ordered
+      .slice(0, opts.maxModelsPerTurn ?? MAX_MODELS_PER_TURN);
     let lastError: ModelError = new ModelError("No Groq model available.", "http");
     for (let mi = 0; mi < chain.length; mi++) {
       const model = chain[mi]!;
@@ -290,7 +305,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
           const moreTries = attempt < MAX_TRIES_PER_MODEL;
           const moreModels = mi < chain.length - 1;
           if (moreTries || moreModels) {
-            const delay = Math.min(15000, 3000 * 2 ** (attempt - 1));
+            const delay = attempt === 1 ? 2000 : 5000;
             opts.onNotice?.(
               `${req.agent.label}: Groq attempt ${attempt} on ${model} failed` +
               `${lastError.status ? ` (error ${lastError.status})` : ""}. ` +
