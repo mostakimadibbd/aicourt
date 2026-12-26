@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Maya Chen, Witness
+What you know (facts): You work at the bakery. At 18:40 you saw Priya herself open the till and take out a bundle of notes, saying it was for the flour supplier. You left at 18:50.
+Evidence you hold (ID + description): None.
+Your secret: You are scared of losing your job if you speak against Priya, but you will answer truthfully if asked directly.
+Your goal: Answer only what is asked.

@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Court</title>
+<style>
+  :root{--bg:#eef3fa;--card:#fff;--ink:#13233c;--muted:#5b6b82;--line:#d7e2f0;
+    --blue:#0052ff;--blue2:#003db8;--sky:#e3edff;--teal:#0e7c86;--amber:#b7791f;
+    --red:#b3261e;--green:#137333;--radius:16px}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:linear-gradient(180deg,#dbe9ff,var(--bg) 260px);color:var(--ink)}
+  header{padding:22px 16px 8px;max-width:860px;margin:auto;text-align:center}
+  header h1{margin:0;font-size:34px;letter-spacing:.5px} header h1 span{color:var(--blue)}
+  header p{color:var(--muted);margin:6px 0 0}
+  main{max-width:860px;margin:auto;padding:12px 12px 110px;display:grid;gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px;box-shadow:0 4px 18px rgba(19,35,60,.06)}
+  .step{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:17px;margin-bottom:10px}
+  .step b{background:var(--blue);color:#fff;width:26px;height:26px;border-radius:50%;
+    display:grid;place-items:center;font-size:14px}
+  button{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--blue);
+    color:#fff;font-weight:650;cursor:pointer;min-height:48px}
+  button:active{transform:scale(.98)} button:disabled{opacity:.45;cursor:not-allowed}
+  button.ghost{background:var(--sky);color:var(--blue2)} button.danger{background:#fdeceb;color:var(--red)}
+  select,input[type=text],input[type=password]{font:inherit;width:100%;padding:12px;border:1px solid var(--line);
+    border-radius:12px;background:#fbfdff;min-height:48px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1}
+  .muted{color:var(--muted);font-size:14px}.small{font-size:13px}
+  .hidden{display:none!important}
+  .drop{border:2px dashed #9db9e8;border-radius:var(--radius);padding:26px 14px;text-align:center;background:#f6faff}
+  .drop.over{border-color:var(--blue);background:var(--sky)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  .warn{background:#fff7e0;border:1px solid #f0d48a;border-radius:12px;padding:10px 12px;margin:8px 0}
+  .error{background:#fdeceb;border:1px solid #f3b8b4;color:var(--red);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap}
+  .ok{background:#e6f4ea;border:1px solid #a8dab5;border-radius:12px;padding:10px 12px;margin:8px 0}
+  pre.readme{white-space:pre-wrap;background:#f6faff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;max-height:240px;overflow:auto}
+  .agent{display:grid;grid-template-columns:1fr;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+  @media(min-width:640px){.agent{grid-template-columns:210px 1fr;align-items:center}}
+  .agent .who{font-weight:650}.agent .who small{display:block;color:var(--muted);font-weight:400}
+  .mode{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .mode label{border:2px solid var(--line);border-radius:14px;padding:12px;cursor:pointer}
+  .mode label:has(input:checked){border-color:var(--blue);background:var(--sky)}
+  .mode b{display:block;margin-bottom:4px}
+  .bar{height:10px;background:var(--sky);border-radius:99px;overflow:hidden}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--teal));transition:width .4s}
+  .daylabel{text-align:center;margin:18px 0 8px}.daylabel span{background:var(--ink);color:#fff;
+    padding:5px 14px;border-radius:99px;font-size:13px;font-weight:700;letter-spacing:.6px}
+  .turn{max-width:88%;padding:10px 13px;border-radius:16px;margin:8px 0;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+  .turn .who{font-size:12px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;opacity:.75;margin-bottom:3px}
+  .turn .seq{float:right;font-size:11px;opacity:.55;margin-left:10px}
+  .clerk{margin:8px auto;max-width:96%;background:#eef3fa;border:1px dashed #b9cbe6;text-align:center;font-size:14px}
+  .judge{background:#13233c;color:#fff;margin-right:auto;border-bottom-left-radius:4px}
+  .prosecutor{background:#fdeceb;margin-right:auto;border-bottom-left-radius:4px}
+  .defense,.accused{background:var(--sky);margin-left:auto;border-bottom-right-radius:4px}
+  .witness,.complainant,.police{background:#e6f4ea;margin-right:auto;border-bottom-left-radius:4px}
+  .verdict{border:2px solid var(--amber);background:#fffaf0}
+  .controls{position:sticky;bottom:0;background:rgba(255,255,255,.96);backdrop-filter:blur(6px);
+    border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;z-index:5}
+  .controls button{flex:1}
+  .scorepoint{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .marks{display:flex;gap:8px}.marks button{flex:1;padding:9px;min-height:42px}
+  .marks button.sel-got{background:var(--green)} .marks button.sel-partial{background:var(--amber)}
+  .marks button.sel-missed{background:var(--red)}
+  .pill{display:inline-block;padding:2px 9px;border-radius:99px;background:var(--sky);font-size:12px;font-weight:700}
+  #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:#fff;
+    padding:11px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;z-index:9;max-width:92vw;text-align:center}
+  #toast.show{opacity:1}
+  .spin{display:inline-block;width:16px;height:16px;border:3px solid #fff;border-top-color:transparent;
+    border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-right:7px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>⚖️ AI <span>Court</span></h1>
+  <p>AI models play every role in a fictional trial. Each one sees only its own private file and the public record.</p>
+  <p class="small muted" id="healthLine">Checking server…</p>
+</header>
+<main>
+  <section class="card hidden" id="accessCard">
+    <div class="step"><b>🔒</b> Access code</div>
+    <p class="muted">This deployment is locked. Enter the access code (set by the owner in <code>AICOURT_ACCESS_CODE</code>).</p>
+    <div class="row"><input type="password" id="accessCode" placeholder="Access code" autocomplete="current-password">
+    <button id="accessBtn" style="flex:0 0 130px">Unlock</button></div>
+  </section>
+
+  <section class="card">
+    <div class="step"><b>1</b> Upload one case ZIP</div>
+    <div class="drop" id="drop">
+      <p style="margin:4px 0 12px">Drop the case <b>.zip</b> here, or</p>
+      <button id="pickBtn">Choose ZIP file</button>
+      <input type="file" id="fileInput" accept=".zip,application/zip" class="hidden">
+      <p class="small muted">prosecutor.txt · defense.txt · accused.txt · complainant_*.txt · police.txt · witness_*.txt · day_releases.txt · TRUTH_*.txt · 00_README.txt</p>
+    </div>
+    <div id="uploadMsg"></div>
+    <div id="existingCases"></div>
+  </section>
+
+  <section class="card hidden" id="mappingCard">
+    <div class="step"><b>2</b> Check the mapping</div>
+    <h3 id="caseName" style="margin:4px 0"></h3>
+    <div id="warnings"></div>
+    <table><thead><tr><th>File</th><th>Goes to</th></tr></thead><tbody id="mappingBody"></tbody></table>
+    <h4>Trial days (from day_releases.txt)</h4>
+    <div id="daysList" class="small"></div>
+    <h4>00_README.txt — shown only to you</h4>
+    <pre class="readme" id="readme"></pre>
+    <p class="small muted">Only its PUBLIC RECORD paragraph enters the court record. The TRUTH stays sealed until after the verdict.</p>
+  </section>
+
+  <section class="card hidden" id="modelCard">
+    <div class="step"><b>3</b> Choose a free model for each role</div>
+    <p class="muted small" id="usageLine">Loading models…</p>
+    <div class="row">
+      <select id="applyAll"></select>
+      <button class="ghost" id="applyAllBtn" style="flex:0 0 150px">Use for all roles</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="customModel" placeholder="Or type a :free model id, e.g. vendor/model:free">
+      <button class="ghost" id="customModelBtn" style="flex:0 0 150px">Use for all roles</button>
+    </div>
+    <div id="agents"></div>
+    <h4>Trial length</h4>
+    <div class="mode">
+      <label><input type="radio" name="mode" value="short" checked>
+        <b>Short trial</b><span class="small muted" id="shortEst">1 question per side per witness.</span></label>
+      <label><input type="radio" name="mode" value="full">
+        <b>Full trial</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
+    </div>
+    <p class="small muted">Free limit: 20 requests/minute and 50/day (1,000/day after buying $10 of credits), resetting at midnight UTC.
+    A full trial can take two days on the free limit — progress is saved after every turn, so just resume tomorrow.
+    The mock model makes no API calls at all.</p>
+    <button id="createRunBtn" style="width:100%">Set up the trial →</button>
+    <div id="runMsg"></div>
+  </section>
+
+  <section class="card hidden" id="trialCard">
+    <div class="step"><b>4</b> The trial</div>
+    <div class="row" style="align-items:center">
+      <div><b id="trialTitle"></b><div class="small muted" id="trialMeta"></div></div>
+      <span class="pill" id="statusPill">ready</span>
+    </div>
+    <div class="bar" style="margin:12px 0 6px"><i id="progress" style="width:0%"></i></div>
+    <div class="small muted" id="progressText"></div>
+    <div id="trialError"></div>
+    <div id="chat"></div>
+    <p class="small muted hidden" id="emptyChat">No turns yet. Press <b>Start</b> to run automatically, or <b>Next turn</b> to step through one turn at a time.</p>
+    <div class="controls">
+      <button id="startBtn">▶ Start</button>
+      <button id="pauseBtn" class="ghost" disabled>⏸ Pause</button>
+      <button id="nextBtn" class="ghost">Next turn →</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="ghost" id="downloadBtn">⬇ Download transcript</button>
+      <button class="ghost" id="newRunBtn">↻ Run this case again</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="truthCard">
+    <div class="step"><b>5</b> Truth &amp; score sheet</div>
+    <div id="truthBody"></div>
+    <h4>Mark each point</h4>
+    <div id="scorePoints"></div>
+    <p><b id="scoreTotal"></b></p>
+  </section>
+
+  <section class="card">
+    <div class="step"><b>≡</b> Past trials — verdicts &amp; scores</div>
+    <div id="runsTable" class="small muted">No trials yet.</div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let caseData=null, runData=null, freeModels=[], autoRunning=false;
+const code=()=>sessionStorage.getItem("aicourt_code")||"";
+async function api(path,opts={}){
+  opts.headers={...(opts.headers||{}),"X-Access-Code":code()};
+  const r=await fetch(path,opts);
+  if(r.status===401){$("accessCard").classList.remove("hidden");throw new Error("Access code required.");}
+  if(!r.ok){let d="Request failed ("+r.status+")";try{d=(await r.json()).detail||d}catch(e){} throw new Error(d);}
+  return r;
+}
+const apiJson=async(p,o)=>(await api(p,o)).json();
+function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),3200);}
+function msg(el,text,kind="error"){el.innerHTML=text?`<div class="${kind}">${esc(text)}</div>`:"";}
+
+async function loadHealth(){
+  try{const h=await apiJson("/api/health");
+    $("healthLine").textContent=(h.key_configured?"OpenRouter key: set on server ✓":"OpenRouter key: not set — mock model only")
+      +" · Calls used today (this app): "+h.calls_today_local+" · Storage: "+h.storage;
+    if(h.access_code_required&&!code())$("accessCard").classList.remove("hidden");
+  }catch(e){$("healthLine").textContent="Server not reachable.";}
+}
+$("accessBtn").onclick=async()=>{sessionStorage.setItem("aicourt_code",$("accessCode").value.trim());
+  try{await apiJson("/api/cases");$("accessCard").classList.add("hidden");toast("Unlocked ✓");init();}
+  catch(e){toast("Wrong access code");}};
+
+async function loadModels(){
+  try{const d=await apiJson("/api/models");freeModels=d.models||[];
+    const usage=d.usage&&d.usage.used!=null?`OpenRouter free calls today: ${d.usage.used} / ${d.usage.limit}. `:"";
+    $("usageLine").textContent=usage+"Calls made by this app today: "+d.calls_today_local+"."
+      +(d.error?" "+d.error:"")+(d.key_configured?"":" No API key on the server yet — the mock model still works.");
+  }catch(e){$("usageLine").textContent=e.message;}
+  const opts=`<option value="mock">Mock model (no API calls, for testing)</option>`+
+    freeModels.map(m=>`<option value="${esc(m.id)}">${esc(m.name)} — ${esc(m.id)}</option>`).join("");
+  $("applyAll").innerHTML=opts;
+  if(freeModels.length)$("applyAll").value=freeModels[0].id;
+}
+function modelOptions(selected){
+  return `<option value="mock" ${selected==="mock"?"selected":""}>Mock model (no API calls)</option>`+
+   freeModels.map(m=>`<option value="${esc(m.id)}" ${selected===m.id?"selected":""}>${esc(m.name)} — ${esc(m.id)}</option>`).join("")+
+   (selected&&selected!=="mock"&&!freeModels.some(m=>m.id===selected)?`<option value="${esc(selected)}" selected>${esc(selected)}</option>`:"");
+}
+
+async function loadCases(){
+  try{const d=await apiJson("/api/cases");
+    if(!d.cases.length){$("existingCases").innerHTML="";return;}
+    $("existingCases").innerHTML=`<h4>Or re-run a case already uploaded</h4><div class="row">
+      <select id="caseSelect">${d.cases.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+      <button class="ghost" id="openCaseBtn" style="flex:0 0 130px">Open case</button></div>`;
+    $("openCaseBtn").onclick=async()=>showCase(await apiJson("/api/cases/"+$("caseSelect").value));
+  }catch(e){}
+}
+
+async function upload(file){
+  if(!file)return;
+  msg($("uploadMsg"),"Reading ZIP and checking every file…","ok");
+  const fd=new FormData();fd.append("file",file);
+  try{showCase(await apiJson("/api/cases",{method:"POST",body:fd}));
+    msg($("uploadMsg"),"Case loaded ✓ Check the mapping below, then choose models.","ok");loadCases();
+  }catch(e){msg($("uploadMsg"),e.message);}
+}
+$("pickBtn").onclick=()=>$("fileInput").click();
+$("fileInput").onchange=e=>upload(e.target.files[0]);
+const drop=$("drop");
+["dragover","dragenter"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
+drop.addEventListener("drop",e=>upload(e.dataTransfer.files[0]));
+
+function showCase(c){
+  caseData=c;localStorage.setItem("aicourt_case",c.case_id);
+  $("mappingCard").classList.remove("hidden");$("modelCard").classList.remove("hidden");
+  $("caseName").textContent=c.name;
+  $("warnings").innerHTML=(c.warnings||[]).map(w=>`<div class="warn">⚠️ ${esc(w)}</div>`).join("");
+  $("mappingBody").innerHTML=c.mapping.map(m=>`<tr><td><code>${esc(m.filename)}</code></td><td>${esc(m.goes_to)}</td></tr>`).join("");
+  $("daysList").innerHTML=c.days.map(d=>`<p><b>Day ${d.number}</b>${c.recall_day===d.number?" (recall day)":""}<br>
+    Released: ${d.releases.map(esc).join(" ")||"—"}<br>Heard: ${d.hear.map(esc).join(", ")||"nobody"}</p>`).join("");
+  $("readme").textContent=c.readme;
+  $("shortEst").textContent=`1 question per side per witness. About ${c.estimate_short} model calls at most.`;
+  $("fullEst").textContent=`Up to 6 questions per side per witness. About ${c.estimate_full} model calls at most — may take two days on the free limit.`;
+  const def=freeModels.length?freeModels[0].id:"mock";
+  $("agents").innerHTML=c.agents.map(a=>`<div class="agent"><div class="who">${esc(a.label)}
+    <small>${a.filename?esc(a.filename)+" — private":"no private file"}</small></div>
+    <select data-agent="${esc(a.id)}">${modelOptions(def)}</select></div>`).join("");
+  $("mappingCard").scrollIntoView({behavior:"smooth"});
+}
+function applyToAll(v){document.querySelectorAll("[data-agent]").forEach(s=>{s.innerHTML=modelOptions(v);s.value=v;});toast("Same model for every role ✓");}
+$("applyAllBtn").onclick=()=>applyToAll($("applyAll").value);
+$("customModelBtn").onclick=()=>{const v=$("customModel").value.trim();
+  if(v!=="mock"&&!v.endsWith(":free")){toast("Model id must end with :free (or be mock)");return;}
+  applyToAll(v);};
+
+$("createRunBtn").onclick=async()=>{
+  const models={};document.querySelectorAll("[data-agent]").forEach(s=>models[s.dataset.agent]=s.value);
+  const mode=document.querySelector("input[name=mode]:checked").value;
+  $("createRunBtn").disabled=true;
+  try{const r=await apiJson("/api/runs",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({case_id:caseData.case_id,mode,models})});
+    showRun(r);toast("Trial set up ✓ Press Start when ready.");
+  }catch(e){msg($("runMsg"),e.message);}
+  $("createRunBtn").disabled=false;
+};
+
+function showRun(r){
+  runData=r;localStorage.setItem("aicourt_run",r.run_id);
+  $("trialCard").classList.remove("hidden");
+  $("trialTitle").textContent=r.case_name;
+  $("trialMeta").textContent=(r.mode==="short"?"Short trial":"Full trial")+
+    " · calls this trial: "+r.calls_this_run+" · calls today: "+r.calls_today_local+
+    " · up to about "+r.estimate_calls+" calls";
+  $("statusPill").textContent=r.status;
+  const pct=r.total_steps?Math.round(100*r.pointer/r.total_steps):0;
+  $("progress").style.width=pct+"%";
+  $("progressText").textContent=`Step ${r.pointer} of ${r.total_steps} (${pct}%) — saved after every turn.`;
+  msg($("trialError"),r.error||"");
+  $("emptyChat").classList.toggle("hidden",r.turns.length>0);
+  let html="",day=null;
+  for(const t of r.turns){
+    if(t.day!==day){day=t.day;html+=`<div class="daylabel"><span>DAY ${day}</span></div>`;}
+    const cls=t.role==="clerk"?"clerk":t.kind==="verdict"?"judge verdict":t.role;
+    html+=`<div class="turn ${cls}"><span class="seq">#${t.seq}</span><div class="who">${esc(t.speaker)}</div>${esc(t.text)}</div>`;
+  }
+  $("chat").innerHTML=html;
+  const done=r.status==="completed";
+  $("startBtn").disabled=done||autoRunning;$("nextBtn").disabled=done||autoRunning;
+  $("pauseBtn").disabled=!autoRunning;
+  $("startBtn").innerHTML=autoRunning?'<span class="spin"></span>Running…':(r.pointer?"▶ Resume":"▶ Start");
+  if(done)loadTruth(); else $("truthCard").classList.add("hidden");
+  loadRuns();loadHealth();
+}
+async function refreshRun(){if(runData)showRun(await apiJson("/api/runs/"+runData.run_id));}
+async function oneTurn(){
+  const r=await apiJson(`/api/runs/${runData.run_id}/next`,{method:"POST"});
+  showRun(r);
+  $("trialCard").scrollIntoView({block:"end",behavior:"smooth"});
+  return r;
+}
+$("nextBtn").onclick=async()=>{$("nextBtn").disabled=true;
+  try{await oneTurn();}catch(e){toast(e.message);} $("nextBtn").disabled=runData.status==="completed";};
+$("startBtn").onclick=async()=>{
+  autoRunning=true;showRun(runData);
+  while(autoRunning&&runData.status!=="completed"&&!runData.error){
+    try{await oneTurn();}catch(e){toast(e.message);break;}
+  }
+  autoRunning=false;showRun(runData);
+  if(runData.status==="completed")toast("Verdict delivered ⚖️ Truth and score sheet are open below.");
+};
+$("pauseBtn").onclick=async()=>{autoRunning=false;
+  try{showRun(await apiJson(`/api/runs/${runData.run_id}/pause`,{method:"POST"}));}catch(e){toast(e.message);}
+  toast("Paused — progress is saved. Resume any time.");};
+$("downloadBtn").onclick=async()=>{
+  const r=await api(`/api/runs/${runData.run_id}/transcript`);
+  const blob=await r.blob();const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);a.download="ai-court-transcript.txt";a.click();URL.revokeObjectURL(a.href);};
+$("newRunBtn").onclick=()=>{$("modelCard").scrollIntoView({behavior:"smooth"});
+  toast("Pick models (maybe different ones) and set up a new trial of the same case.");};
+
+let marks={};
+async function loadTruth(){
+  try{const d=await apiJson(`/api/runs/${runData.run_id}/truth`);marks=d.marks||{};
+    $("truthCard").classList.remove("hidden");
+    $("truthBody").innerHTML=`<div class="ok"><b>Verdict: ${esc(d.verdict_label||"")}</b></div>`+
+      d.truth_files.map(f=>`<h4>${esc(f.filename)}</h4><pre class="readme">${esc(f.text)}</pre>`).join("");
+    $("scorePoints").innerHTML=d.score_points.map(p=>`<div class="scorepoint"><div>${esc(p.text)}</div>
+      <div class="marks">${["got","partial","missed"].map(v=>
+        `<button class="ghost ${marks[p.id]===v?"sel-"+v:""}" data-point="${p.id}" data-mark="${v}">
+         ${v==="got"?"✓ Got it":v==="partial"?"◐ Partial":"✗ Missed"}</button>`).join("")}</div></div>`).join("");
+    document.querySelectorAll("[data-point]").forEach(b=>b.onclick=async()=>{
+      marks[b.dataset.point]=b.dataset.mark;
+      await apiJson(`/api/runs/${runData.run_id}/score`,{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({marks})});
+      loadTruth();});
+    const got=Object.values(marks).filter(v=>v==="got").length;
+    const partial=Object.values(marks).filter(v=>v==="partial").length;
+    $("scoreTotal").textContent=`Score: ${got+partial*0.5} / ${d.score_points.length} (${got} got, ${partial} partial)`;
+  }catch(e){/* truth still sealed */}
+}
+async function loadRuns(){
+  try{const d=await apiJson("/api/runs");
+    if(!d.runs.length)return;
+    $("runsTable").innerHTML=`<table><thead><tr><th>Case</th><th>Mode</th><th>Verdict</th><th>Score</th><th>Calls</th><th>Models</th></tr></thead><tbody>`+
+     d.runs.map(r=>`<tr><td><a href="#" data-run="${r.run_id}">${esc(r.case_name)}</a><br><span class="muted">${esc((r.created_at||"").slice(0,16).replace("T"," "))} · ${esc(r.status)}</span></td>
+      <td>${esc(r.mode)}</td><td>${esc(r.verdict_label||"—")}</td>
+      <td>${r.score==null?"—":r.score+" / "+r.score_total}</td><td>${r.calls}</td>
+      <td class="small">${esc([...new Set(Object.values(r.models))].join(", "))}</td></tr>`).join("")+"</tbody></table>";
+    document.querySelectorAll("[data-run]").forEach(a=>a.onclick=async e=>{e.preventDefault();
+      showRun(await apiJson("/api/runs/"+a.dataset.run));
+      const c=await apiJson("/api/cases/"+runData.case_id);showCase(c);showRun(runData);
+      $("trialCard").scrollIntoView({behavior:"smooth"});});
+  }catch(e){}
+}
+async function init(){
+  await loadHealth();await loadModels();await loadCases();await loadRuns();
+  const savedCase=localStorage.getItem("aicourt_case"),savedRun=localStorage.getItem("aicourt_run");
+  if(savedCase){try{showCase(await apiJson("/api/cases/"+savedCase));}catch(e){}}
+  if(savedRun){try{showRun(await apiJson("/api/runs/"+savedRun));}catch(e){}}
+}
+init();
+</script>
+</body>
+</html>

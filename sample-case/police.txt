@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Officer Lane, Police Investigator
+What you know (facts): E1 till log: drawer opened 18:42 with code 4411. E2 CCTV still 18:43: blue jacket, face hidden. E3 key register: only Priya and Daniel had keys that day. No fingerprints were taken. The code 4411 was on a sticky note by the till.
+Evidence you hold (ID + description): E1, E2, E3 as above.
+Your secret: None. Report limits honestly: the CCTV cannot identify the person.
+Your goal: Report evidence and its limits. Do not say who is guilty.

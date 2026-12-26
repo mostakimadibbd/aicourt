@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Defense Lawyer
+What you know (facts): Daniel says he left at 18:15. The till code 4411 was shared by all staff, written on a sticky note.
+Evidence you hold (ID + description): None yet.
+Your secret: You do not yet know if Daniel is telling the truth. Ask him privately.
+Your goal: Raise reasonable doubt.

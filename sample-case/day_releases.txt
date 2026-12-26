@@ -1,0 +1,8 @@
+Day 1
+Public: E1 till log is shown to the court: the drawer opened at 18:42 with code 4411.
+Hear police, complainant_1
+Day 2
+Public: E2 CCTV still is shown: a person in a blue jacket near the till at 18:43, face hidden. E3 key register is shown: only Priya Shah and Daniel Reed had keys.
+Hear witness_1_maya, witness_2_tom
+Day 3 (recall day)
+Public: The court sits for final questions.

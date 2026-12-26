@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Tom Baker, Witness
+What you know (facts): You were a customer. At about 18:45 you saw a person in a blue jacket leave quickly. You cannot describe their face. Daniel usually wears a green coat.
+Evidence you hold (ID + description): None.
+Your secret: None.
+Your goal: Answer only what is asked.

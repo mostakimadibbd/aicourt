@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Daniel Reed, Accused
+What you know (facts): You left the bakery at 18:15 and caught the 18:20 bus home. You did not take the money. You once borrowed £20 from the till in January and repaid it the next day; nobody knows.
+Evidence you hold (ID + description): A bus ticket in your coat pocket, bought 18:20.
+Your secret: The January £20 borrowing. Hide it unless your lawyer says revealing it helps. You may lie or hide something only as this file allows: you may hide the January borrowing.
+Your goal: Be found not guilty.

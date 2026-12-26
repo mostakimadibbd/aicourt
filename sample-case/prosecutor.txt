@@ -1,0 +1,6 @@
+Case name: The Missing Bakery Till
+Your name and role: Prosecutor
+What you know (facts): The till was £420 short at 19:00. E1 till log shows the drawer opened at 18:42 with Daniel's code. E2 CCTV still shows a person in a blue jacket near the till at 18:43, face hidden.
+Evidence you hold (ID + description): E1 till log; E2 CCTV still.
+Your secret: You know the CCTV face is too blurred to identify anyone. Do not claim it shows Daniel.
+Your goal: Prove theft beyond reasonable doubt.
