@@ -16,7 +16,7 @@
 
 import {
   HARD_TIMEOUT_MS, MAX_MODELS_PER_TURN, MAX_TRIES_PER_MODEL,
-  ModelError, abortableSleep, cleanReply, isAbortError,
+  ModelError, abortableSleep, cleanReply, isAbortError, isTooLarge,
   type TestResult,
 } from "./openrouter";
 import type { ModelFn, ModelRequest } from "./types";
@@ -81,6 +81,10 @@ export async function listGroqModels(
 const aborted = () => new ModelError("Paused.", "aborted");
 
 function plainGroqMessage(status: number, serverMsg: string, model: string): ModelError {
+  if (isTooLarge(status, serverMsg))
+    return new ModelError(
+      `Request too large for Groq ${model} (error ${status}): ${serverMsg}. ` +
+      `Retrying once with a smaller record.`, "too_large", status);
   if (status === 401 || status === 403)
     return new ModelError(
       `Groq rejected the key (error ${status}): ${serverMsg}. ` +
@@ -149,7 +153,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
         body: JSON.stringify({
           model,
           messages: req.messages,
-          max_tokens: 2000,
+          max_tokens: 700,
         }),
       });
       const bodyText = await res.text(); // still under the timeout
@@ -221,7 +225,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
             provider: "Groq", model, attempt, status: lastError.status,
             kind: lastError.kind, message: lastError.message,
           });
-          if (lastError.kind === "auth") throw lastError;
+          if (lastError.kind === "auth" || lastError.kind === "too_large") throw lastError;
           const moreTries = attempt < MAX_TRIES_PER_MODEL;
           const moreModels = mi < chain.length - 1;
           if (moreTries || moreModels) {
@@ -366,6 +370,7 @@ export function createFallbackModel(opts: FallbackOptions): ModelFn {
       return await primary.fn(req);
     } catch (err) {
       if (isAbortError(err) || req.signal?.aborted) throw err;
+      if (err instanceof ModelError && err.kind === "too_large") throw err;
       const first = err instanceof ModelError ? err
         : new ModelError(String(err), "network");
       if (!secondary.fn) throw first;

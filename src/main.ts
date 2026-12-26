@@ -456,6 +456,7 @@ const runnerCallbacks = {
       privateConsultation: activity?.privateConsultation ?? false };
     renderActivity(); renderCourt();
   },
+  onNotice: (message: string) => { notices.push(message); renderCourt(); },
   onFailure: (info: FailureInfo) => {
     notices.push(`${info.agentLabel} — ${info.provider} ${info.model}, attempt ${info.attempt} failed` +
       `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`);

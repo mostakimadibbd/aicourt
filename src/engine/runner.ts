@@ -10,7 +10,7 @@
 //  - state is plain serialisable data, saved by the caller after
 //    every turn (onTurn callback).
 
-import { buildMessages } from "./messages";
+import { buildMessages, RECORD_BUDGET_CHARS, PRIVATE_BUDGET_CHARS } from "./messages";
 import { ModelError, isAbortError } from "./openrouter";
 import type { AttemptInfo, FailureInfo } from "./types";
 
@@ -53,6 +53,7 @@ export class TrialRunner {
   private readonly onProgress: ((info: ProgressInfo) => void) | undefined;
   private readonly onAttempt: ((info: AttemptInfo) => void) | undefined;
   private readonly onFailure: ((info: FailureInfo) => void) | undefined;
+  private readonly onNotice: ((message: string) => void) | undefined;
   private controller: AbortController | null = null;
   /** Set by UI only after explicit user choice; consumed by next call. */
   privacyRelaxedOnce = false;
@@ -74,6 +75,7 @@ export class TrialRunner {
       onProgress?: (info: ProgressInfo) => void;
       onAttempt?: (info: AttemptInfo) => void;
       onFailure?: (info: FailureInfo) => void;
+      onNotice?: (message: string) => void;
     } = {},
   ) {
     this.caseData = caseData;
@@ -82,6 +84,7 @@ export class TrialRunner {
     this.onProgress = options.onProgress;
     this.onAttempt = options.onAttempt;
     this.onFailure = options.onFailure;
+    this.onNotice = options.onNotice;
     this.state = options.state ?? {
       status: "ready",
       settings,
@@ -214,39 +217,54 @@ export class TrialRunner {
   private async callModel(
     agent: Agent, step: PlanStep, task: string,
   ): Promise<string> {
-    const messages = buildMessages({
-      agent,
-      publicRecord: this.publicRecordText(),
-      privateChat: this.state.privateChat,
-      task,
-    });
-    this.controller = new AbortController();
-    let attempts = 0;
-    try {
-      const reply = await this.model({
-        agent, step, messages,
-        signal: this.controller.signal,
-        privacyRelaxed: this.privacyRelaxedOnce,
-        onAttempt: (info) => {
-          attempts++;
-          this.state.callsUsed++; // count every attempt
-          this.onAttempt?.(info);
-        },
-        onFailure: (info) => {
-          (this.state.errors ??= []).push(
-            `${info.agentLabel} — ${info.provider} ${info.model}, ` +
-            `attempt ${info.attempt} failed` +
-            `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`,
-          );
-          this.onFailure?.(info);
-        },
+    // Normal small request; on a too-large/context error, one retry
+    // at half size (visible notice), never same-size retries.
+    for (const scale of [1, 0.5]) {
+      const messages = buildMessages({
+        agent,
+        publicRecord: this.publicRecordText(),
+        privateChat: this.state.privateChat,
+        task,
+        recordBudgetChars: Math.floor(RECORD_BUDGET_CHARS * scale),
+        privateBudgetChars: Math.floor(PRIVATE_BUDGET_CHARS * scale),
       });
-      if (attempts === 0) this.state.callsUsed++; // mock model
-      return reply.trim();
-    } finally {
-      this.privacyRelaxedOnce = false;
-      this.controller = null;
+      this.controller = new AbortController();
+      let attempts = 0;
+      try {
+        const reply = await this.model({
+          agent, step, messages,
+          signal: this.controller.signal,
+          privacyRelaxed: this.privacyRelaxedOnce,
+          onAttempt: (info) => {
+            attempts++;
+            this.state.callsUsed++; // count every attempt
+            this.onAttempt?.(info);
+          },
+          onFailure: (info) => {
+            (this.state.errors ??= []).push(
+              `${info.agentLabel} — ${info.provider} ${info.model}, ` +
+              `attempt ${info.attempt} failed` +
+              `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`,
+            );
+            this.onFailure?.(info);
+          },
+        });
+        if (attempts === 0) this.state.callsUsed++; // mock model
+        return reply.trim();
+      } catch (err) {
+        const tooLarge = err instanceof ModelError && err.kind === "too_large";
+        if (!tooLarge || scale === 0.5) throw err;
+        const msg =
+          `${agent.label}: request too large for the model limit` +
+          `${err.status ? ` (error ${err.status})` : ""} — retrying ` +
+          `once with a half-size record.`;
+        (this.state.errors ??= []).push(msg);
+        this.onNotice?.(msg);
+      } finally {
+        this.controller = null;
+      }
     }
+    throw new Error("Unreachable.");
   }
 
   private isCancelled(step: PlanStep): boolean {
@@ -290,7 +308,12 @@ export class TrialRunner {
       agentId: agent.id, agentLabel: agent.label, kind: step.kind,
       privateConsultation: step.kind === "private", startedAt: Date.now(),
     });
-    let reply = await this.callModel(agent, step, step.instruction ?? "");
+    let reply: string;
+    try {
+      reply = await this.callModel(agent, step, step.instruction ?? "");
+    } finally {
+      this.privacyRelaxedOnce = false;
+    }
     if (!reply) throw new Error(`${agent.label} returned an empty reply.`);
     // A verdict outside the verdict step must not enter the record.
     if (step.kind !== "verdict" && /verdict[*_\s]*:/i.test(reply)) {

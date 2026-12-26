@@ -44,8 +44,15 @@ export async function listFreeModels(fetchFn: FetchFn = fetch): Promise<FreeMode
 }
 
 export type ModelErrorKind =
-  | "daily" | "privacy" | "auth" | "rate" | "empty"
+  | "daily" | "privacy" | "auth" | "rate" | "empty" | "too_large"
   | "timeout" | "http" | "network" | "aborted";
+
+/** 413 / context-length / request-too-large: retry smaller, not same. */
+export function isTooLarge(status: number, serverMsg: string): boolean {
+  return status === 413 ||
+    /context.{0,30}(length|limit|window)|maximum context|too (large|long)|request too large|payload too large|exceeds?.{0,30}(token|context)|token limit exceeded/i
+      .test(serverMsg);
+}
 
 export class ModelError extends Error {
   readonly status: number | null;
@@ -100,6 +107,10 @@ export function abortableSleep(
 }
 
 function plainHttpMessage(status: number, serverMsg: string, model: string): ModelError {
+  if (isTooLarge(status, serverMsg))
+    return new ModelError(
+      `Request too large for ${model} (error ${status}): ${serverMsg}. ` +
+      `Retrying once with a smaller record.`, "too_large", status);
   if (status === 401 || status === 403)
     return new ModelError(
       `OpenRouter rejected the key (error ${status}): ${serverMsg}. ` +
@@ -162,7 +173,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
         body: JSON.stringify({
           model,
           messages: req.messages,
-          max_tokens: 2000,
+          max_tokens: 700,
           reasoning: { effort: "low", exclude: true },
           // Privacy rule stays on unless the user explicitly relaxed
           // it for this one turn.
@@ -242,7 +253,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
             kind: lastError.kind, message: lastError.message,
           });
           // These will not fix themselves by retrying the same way.
-          if (["auth", "privacy", "daily"].includes(lastError.kind)) throw lastError;
+          if (["auth", "privacy", "daily", "too_large"].includes(lastError.kind)) throw lastError;
           const moreTries = attempt < MAX_TRIES_PER_MODEL;
           const moreModels = mi < chain.length - 1;
           if (moreTries || moreModels) {
