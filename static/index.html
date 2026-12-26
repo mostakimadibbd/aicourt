@@ -576,12 +576,22 @@ $("nextBtn").onclick=async()=>{$("nextBtn").disabled=true;
   $("nextBtn").disabled=runData.status==="completed"||autoRunning;};
 $("startBtn").onclick=async()=>{
   autoRunning=true;showRun(runData);
-  while(autoRunning&&runData.status!=="completed"&&!runData.error){
-    try{await oneTurn();}catch(e){toast(e.message);break;}
+  let retries=0;
+  while(autoRunning&&runData.status!=="completed"){
+    try{await oneTurn();retries=0;}
+    catch(e){toast(e.message);break;}
+    if(runData.error){
+      if(/daily|midnight/i.test(runData.error))break;
+      if(++retries>30)break;
+      toast("Free model busy — retrying automatically…");
+      await new Promise(r=>setTimeout(r,8000));
+      if(!autoRunning)break;
+      runData={...runData,error:null};
+    }
   }
   autoRunning=false;showRun(runData);
   if(runData.status==="completed")toast("🔨 Verdict delivered! Truth and score sheet are open below.");
-  else if(runData.error)toast("Paused — progress saved. Fix the issue, then Resume.");
+  else if(runData.error)toast("Paused — progress saved. Press Resume to continue.");
 };
 $("pauseBtn").onclick=async()=>{autoRunning=false;
   try{showRun(await apiJson(`/api/runs/${runData.run_id}/pause`,{method:"POST"}));}catch(e){toast(e.message);}
@@ -630,8 +640,13 @@ async function loadRuns(){
 async function init(){
   await loadHealth();await loadModels();await loadCases();await loadRuns();
   const savedCase=localStorage.getItem("aicourt_case"),savedRun=localStorage.getItem("aicourt_run");
-  if(savedCase){try{showCase(await apiJson("/api/cases/"+savedCase));}catch(e){}}
-  if(savedRun){try{showRun(await apiJson("/api/runs/"+savedRun));}catch(e){}}
+  if(savedCase){try{showCase(await apiJson("/api/cases/"+savedCase));}
+    catch(e){localStorage.removeItem("aicourt_case");localStorage.removeItem("aicourt_run");
+      toast("Saved trial expired on the server — upload the ZIP again (10 seconds).");}}
+  if(savedRun&&localStorage.getItem("aicourt_run")){
+    try{showRun(await apiJson("/api/runs/"+savedRun));}
+    catch(e){localStorage.removeItem("aicourt_run");
+      toast("Saved trial expired — set it up again above.");}}
   window.scrollTo({top:0});
 }
 init();

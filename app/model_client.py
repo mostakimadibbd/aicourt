@@ -154,13 +154,13 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         "model": model,
                         "messages": messages,
                         "temperature": 0.7,
-                        "max_tokens": 900,
+                        "max_tokens": 3000,
                         # Do not return hidden reasoning to us at all.
                         "reasoning": {"exclude": True},
                         # Only route to providers that do not collect/train on data.
                         "provider": {"data_collection": "deny"},
                     },
-                    timeout=20,
+                    timeout=35,
                 )
             except httpx.HTTPError as exc:
                 raise ModelError(f"Could not reach OpenRouter ({type(exc).__name__}). "
