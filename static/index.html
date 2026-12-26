@@ -369,17 +369,37 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
       <button class="ghost" id="sampleBtn">Sample case</button>
     </div>
 
-    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">Case ZIP format</summary>
-    <div class="small" style="margin-top:8px;line-height:1.65">
-      <code>prosecutor.txt</code> · <code>defense.txt</code> · <code>accused.txt</code> · <code>police.txt</code><br>
-      <code>complainant_1.txt</code> (victim, any number: <code>complainant_2.txt</code>…)<br>
-      <code>witness_1_doctor.txt</code> (any number of witnesses)<br>
-      <code>day_releases.txt</code> · <code>TRUTH_answer.txt</code> · <code>00_README.txt</code><br>
-      Judge gets no file. In each private file write <code>Your name and role: Babul Rahman, victim</code><br>
-      In <code>day_releases.txt</code> name people any way you like:<br>
-      <code>Day 2</code><br><code>Public: E2 report is shown.</code><br>
-      <code>Hear doctor, neighbor and Babul</code> — name, description or role all work.
-    </div></details>
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">How to make the case ZIP</summary>
+    <div class="small" style="margin-top:8px;line-height:1.7">
+      <b>1.</b> Make a folder. Put these text files inside:<br>
+      <pre class="readme">my-case.zip
+├─ 00_README.txt        (PUBLIC RECORD: paragraph)
+├─ prosecutor.txt
+├─ defense.txt
+├─ accused.txt
+├─ police.txt
+├─ complainant_1.txt   (victim — add _2, _3…)
+├─ witness_1_doctor.txt (add more witnesses…)
+├─ day_releases.txt
+└─ TRUTH_answer.txt    (sealed until verdict)</pre>
+      <b>2.</b> First line of each person file:<br>
+      <code>Your name and role: Babul Rahman, victim</code><br>
+      Then write only what that person knows.<br>
+      <b>3.</b> <code>day_releases.txt</code>:<br>
+      <pre class="readme">Day 1
+Public: The charge is read.
+Hear police
+Day 2
+Public: New report shown.
+Hear doctor, neighbor and Babul
+Day 3
+Public: Final day.
+Recall witnesses</pre>
+      <b>4.</b> Zip the folder. Upload it here.<br>
+      Judge gets no file. Any number of victims/witnesses.
+    </div>
+    <button class="ghost" id="templateBtn" style="margin-top:10px">Download template ZIP</button>
+    </details>
     <div id="uploadMsg"></div>
     <div id="existingCases"></div>
   </section>
@@ -608,13 +628,32 @@ const drop=$("drop");
 ["dragover","dragenter"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
 ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
 drop.addEventListener("drop",e=>upload(e.dataTransfer.files[0]));
+
+$("templateBtn").onclick=async()=>{
+  const zip=new JSZip();
+  const files={
+"00_README.txt":"PUBLIC RECORD: A short public summary everyone may know.\n\nPrivate notes for you only go after a blank line.",
+"prosecutor.txt":"Your name and role: Sara Khan, prosecutor\nYour goal and what you know...",
+"defense.txt":"Your name and role: Imran Ali, defense lawyer\nYour goal and what you know...",
+"accused.txt":"Your name and role: Daniel Rahman, accused\nWhat really happened to you...",
+"police.txt":"Your name and role: Inspector Roy, police investigator\nWhat you found...",
+"complainant_1.txt":"Your name and role: Babul Rahman, victim\nWhat happened to you...",
+"witness_1_doctor.txt":"Your name and role: Dr Rahman, doctor\nWhat you saw...",
+"witness_2_neighbor.txt":"Your name and role: Karim, neighbor\nWhat you heard...",
+"day_releases.txt":"Day 1\nPublic: The charge is read.\nHear police\nDay 2\nPublic: A new report is shown.\nHear doctor, neighbor and Babul\nDay 3\nPublic: Final day.\nRecall witnesses",
+"TRUTH_answer.txt":"The real truth...\nScore points:\n1. First point to mark\n2. Second point"};
+  for(const [n,t] of Object.entries(files))zip.file(n,t);
+  const blob=await zip.generateAsync({type:"blob"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download="ai-court-case-template.zip";a.click();URL.revokeObjectURL(a.href);
+  toast("Template ZIP downloaded — fill it, zip it, upload it.");};
 $("sampleBtn").onclick=async()=>{lastWasSample=true;lastZipFile=null;setChecks("read");
   try{browserCase=parseCaseFiles(SAMPLE_FILES);setChecks("ready");showCase(browserPreview(browserCase));
     msg($("uploadMsg"),"Sample case loaded ✓ The Missing Bakery Till — now choose models and start.","ok");loadCases();
   }catch(e){msg($("uploadMsg"),e.message);}};
 
 function browserPreview(c){
-  return{case_id:"browser",name:c.name,readme:c.readme,mapping:c.mapping,warnings:[],
+  return{case_id:"browser",name:c.name,readme:c.readme,mapping:c.mapping,warnings:fixes,
     agents:c.agents,days:c.days.map(d=>({number:d.number,releases:d.releases,
       hear:d.hear.map(id=>c.agents.find(a=>a.id===id).label)})),
     recall_day:c.recall_day,estimate_short:60,estimate_full:220};
@@ -926,10 +965,29 @@ police:"You are the Police Investigator. Explain the investigation, evidence and
 witness:"You are a Witness. Say only what you personally saw, heard or did."};
 function personName(text){const m=(text||"").match(/name(?: and role)?\s*:\s*([^,\n]+)/i);return m?m[1].trim():"";}
 function parseCaseFiles(files){
+  const fixes=[];
+  const norm={};
+  for(let [name,text] of Object.entries(files)){
+    let base=name.split("/").pop().trim();
+    if(base.startsWith(".")||name.includes("__MACOSX"))continue;
+    let key=base.toLowerCase().replace(/[\s-]+/g,"_");
+    if(!key.endsWith(".txt")&&!key.includes(".")){key+=".txt";fixes.push(base+" → "+key);}
+    if(key!==base)fixes.push(base+" → "+key);
+    if(key==="readme.txt"||key==="00readme.txt"){key="00_readme.txt";fixes.push(base+" → 00_readme.txt");}
+    if(key==="day_release.txt"||key==="days.txt"||key==="releases.txt"){key="day_releases.txt";fixes.push(base+" → day_releases.txt");}
+    if(key==="truth.txt"){key="truth_answer.txt";fixes.push(base+" → truth_answer.txt");}
+    if(key==="complainant.txt"){key="complainant_1.txt";fixes.push(base+" → complainant_1.txt");}
+    if(key==="victim.txt"){key="victim_1.txt";fixes.push(base+" → victim_1.txt");}
+    if(key==="witness.txt"){key="witness_1.txt";fixes.push(base+" → witness_1.txt");}
+    text=String(text).replace(/\r\n?/g,"\n");
+    if(norm[key])throw new Error("Two files both become "+key+" — remove one.");
+    norm[key]=text;
+  }
+  files=norm;
   const agents=[{id:"judge",role:"judge",label:"Judge",filename:null,private_text:null}];
   const mapping=[];let readme="",dayText="",truth=[];
   const singles={"prosecutor.txt":["prosecutor","Prosecutor"],"prosecution.txt":["prosecutor","Prosecutor"],
-    "defense.txt":["defense","Defense Lawyer"],"defence.txt":["defense","Defense Lawyer"],
+    "defense.txt":["defense","Defense Lawyer"],"defence.txt":["defense","Defense Lawyer"],"defense_lawyer.txt":["defense","Defense Lawyer"],"defence_lawyer.txt":["defense","Defense Lawyer"],
     "accused.txt":["accused","Accused"],"defendant.txt":["accused","Accused"],
     "police.txt":["police","Police Investigator"],"investigator.txt":["police","Police Investigator"]};
   for(const [name,text] of Object.entries(files)){
@@ -960,7 +1018,10 @@ function parseCaseFiles(files){
   if(!agents.some(a=>a.role==="witness"))throw new Error("Missing witness_*.txt");
   if(!readme||!dayText||!truth.length)throw new Error("Missing 00_README.txt, day_releases.txt or TRUTH_*.txt");
   const pub=readme.match(/PUBLIC RECORD(?: AT START)?\s*:\s*([\s\S]*?)(?:\n\s*\n|$)/i);
-  if(!pub)throw new Error("00_README.txt needs a PUBLIC RECORD: paragraph.");
+  if(!pub){const first=readme.split(/\n\s*\n/)[0].trim();
+    if(!first)throw new Error("00_README.txt is empty.");
+    fixes.push("PUBLIC RECORD heading added automatically");
+    var pubText=first;}else var pubText=pub[1].trim();
   const resolve=token=>{
     token=token.trim().toLowerCase().replace(/^the\s+/,"");
     if(!token)return[];
@@ -1003,8 +1064,8 @@ function parseCaseFiles(files){
   for(const t of truth)for(const line of t.text.split("\n")){
     const m=line.match(/^\s*(?:[-•*]|\d+[.)])\s+(.+)$/);
     if(m)scorePoints.push({id:"p"+(scorePoints.length+1),text:m[1]});}
-  return{name:(readme.split("\n")[0]||"Case").trim(),readme,public_record_start:pub[1].trim(),
-    agents,mapping,days,recall_day:recall,truth_files:truth,score_points:scorePoints,warnings:[]};
+  return{name:(readme.split("\n")[0]||"Case").trim(),readme,public_record_start:pubText,
+    agents,mapping,days,recall_day:recall,truth_files:truth,score_points:scorePoints,warnings:fixes};
 }
 async function browserUpload(file){
   const zip=await JSZip.loadAsync(file);const files={};
