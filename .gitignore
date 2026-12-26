@@ -8,3 +8,5 @@ data/
 *.db-shm
 sample-case.zip
 .vercel/
+.vercel
+.env*

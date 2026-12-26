@@ -337,11 +337,11 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 <main>
 <div class="grid2">
   <section class="card" id="accessCard">
-    <div class="step"><b>🔑</b> Your key — or owner mode</div>
-    <p class="muted">Paste your free <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter key</a> — or use owner mode / mock.</p>
+    <div class="step"><b>🔑</b> Key</div>
+    <p class="muted">Free <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter key</a>, owner code, or mock.</p>
     <div class="row"><input type="password" id="userKey" placeholder="Your OpenRouter API key (sk-or-…)" autocomplete="off">
     <button id="userKeyBtn" style="flex:0 0 125px">Save key</button></div>
-    <p class="muted small" style="margin-top:15px">👑 Owner code uses the server key.</p>
+    
     <div class="row"><input type="password" id="accessCode" placeholder="Owner code" autocomplete="current-password">
     <button class="ghost" id="accessBtn" style="flex:0 0 125px">Owner mode</button></div>
     <p class="small" id="keyStatus" role="status"></p>
@@ -349,14 +349,14 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
     <pre class="readme hidden" id="dbView"></pre>
   </section>
 
-  <section class="card">
-    <div class="step"><b>1</b> Upload one case ZIP</div>
+  <section class="card" id="uploadCard">
+    <div class="step"><b>1</b> Upload case ZIP</div>
     <div class="drop" id="drop" role="button" tabindex="0" aria-label="Upload case ZIP">
       <div class="big">🗂️</div>
-      <p style="margin:8px 0 12px">Drop the case <b>.zip</b> here, or tap to choose</p>
+      <p style="margin:8px 0 12px">Drop <b>.zip</b> here</p>
       <button id="pickBtn" type="button">Choose ZIP file</button>
       <input type="file" id="fileInput" accept=".zip,application/zip" class="hidden">
-      <p class="small muted">One ZIP with all case files.</p>
+      
     </div>
     <div class="upbar hidden" id="upBarWrap"><i id="upBar"></i></div>
     <div class="checks hidden" id="checks">
@@ -366,7 +366,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
       <div data-check="ready">⚖️ Court is ready</div>
     </div>
     <div class="row" style="margin-top:12px">
-      <button class="ghost" id="sampleBtn">▶ Try the sample case</button>
+      <button class="ghost" id="sampleBtn">▶ Sample case</button>
     </div>
 
     <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">📁 Case ZIP format</summary>
@@ -386,14 +386,14 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 </div>
 
 <section class="card hidden" id="mappingCard">
-  <div class="step"><b>2</b> Check the mapping</div>
+  <div class="step"><b>2</b> Cast & days</div>
   <h3 id="caseName" style="margin:4px 0"></h3>
   <div id="warnings"></div>
-  <h4>🎭 The cast</h4>
+  
   <div class="roster" id="roster"></div>
   <div class="tablewrap"><table><thead><tr><th>File</th><th>Goes to</th></tr></thead>
   <tbody id="mappingBody"></tbody></table></div>
-  <h4>📅 Trial days</h4>
+  <h4>Days</h4>
   <div class="timeline" id="daysList"></div>
   <details><summary style="cursor:pointer;font-weight:750">📖 00_README.txt — shown only to you</summary>
   <pre class="readme" id="readme"></pre></details>
@@ -401,9 +401,9 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 </section>
 
 <section class="card hidden" id="modelCard">
-  <div class="step"><b>3</b> Choose a free model for each role</div>
+  <div class="step"><b>3</b> Models</div>
   <p class="muted small" id="usageLine">Loading models…</p>
-  <div class="ok small">⭐ Default: <b>openrouter/free</b> — always available.</div>
+  <div class="ok small">⭐ <b>openrouter/free</b></div>
   <div class="row">
     <select id="applyAll" aria-label="Model for all roles"></select>
     <button class="ghost" id="applyAllBtn" style="flex:0 0 145px">Use for all</button>
@@ -414,7 +414,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
     <button class="ghost" id="customModelBtn" style="flex:0 0 145px">Use for all</button>
   </div>
   <div id="agents"></div>
-  <h4>Trial length</h4>
+  <h4>Length</h4>
   <div class="mode">
     <label><input type="radio" name="mode" value="short" checked>
       <b>⚡ Short trial</b><span class="small muted" id="shortEst">1 question per side per witness.</span></label>
@@ -433,7 +433,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 </section>
 
 <section class="card hidden" id="trialCard">
-  <div class="step"><b>4</b> The trial</div>
+  <div class="step"><b>4</b> Trial</div>
   <div class="row" style="align-items:center">
     <div><b id="trialTitle" style="font-size:18px"></b><div class="small muted" id="trialMeta"></div></div>
     <span class="pill" id="statusPill">ready</span>
@@ -472,7 +472,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
 </section>
 
 <section class="card hidden" id="truthCard">
-  <div class="step"><b>5</b> Truth &amp; score sheet</div>
+  <div class="step"><b>5</b> Result</div>
   <div class="gavel">🔨</div>
   <div id="truthBody"></div>
   <h4>Mark each point</h4>
@@ -480,7 +480,7 @@ html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-
   <p style="font-size:18px"><b id="scoreTotal"></b></p>
 </section>
 
-<section class="card">
+<section class="card" id="pastCard">
   <div class="step"><b>≡</b> Past trials — verdicts &amp; scores</div>
   <div id="runsTable" class="small muted">No trials yet.</div>
 </section>
@@ -875,8 +875,8 @@ async function loadRuns(){
       showPage("court");});
   }catch(e){}
 }
-const PAGE_CARDS={cases:["accessCard"],setup:["mappingCard","modelCard"],
-  court:["trialCard"],result:["truthCard"]};
+const PAGE_CARDS={cases:["accessCard","uploadCard"],setup:["mappingCard","modelCard"],
+  court:["trialCard"],result:["truthCard","pastCard"]};
 function showPage(name){
   document.querySelectorAll(".pagebtn").forEach(b=>b.classList.toggle("active",b.dataset.page===name));
   const all=new Set(Object.values(PAGE_CARDS).flat());
@@ -1197,7 +1197,7 @@ async function browserStep(){
   saveBrowser();
 }
 async function runBrowserTrial(){
-  browserStop=false;showPage("court");
+  browserStop=false;showPage("court");$("pauseBtn").disabled=false;$("startBtn").disabled=true;
   let failures=0;
   while(!browserStop&&browserRun.status!=="completed"){
     try{await browserStep();failures=0;}
@@ -1208,7 +1208,7 @@ async function runBrowserTrial(){
     showRun(browserState());applyFilter();
     await new Promise(r=>setTimeout(r,350));
   }
-  showRun(browserState());
+  showRun(browserState());$("pauseBtn").disabled=true;$("startBtn").disabled=false;
   if(browserRun.status==="completed"){showPage("result");toast("🔨 Verdict delivered!");}
 }
 
