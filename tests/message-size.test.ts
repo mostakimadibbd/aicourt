@@ -86,8 +86,8 @@ describe("small model messages", () => {
     expect(RECORD_BUDGET_CHARS).toBe(8000);
     expect(PRIVATE_BUDGET_CHARS).toBe(6000);
     expect(TOTAL_REQUEST_BUDGET_CHARS).toBeLessThanOrEqual(15000);
-    expect(COMMON_RULES).toContain("at most 180 words");
-    expect(COMMON_RULES).toContain("verdict: at most 300");
+    expect(COMMON_RULES).toContain("350 words");
+    expect(COMMON_RULES).toContain("450 words");
   });
 
   it("huge case: whole request bounded, secrecy kept", () => {
@@ -115,7 +115,7 @@ describe("small model messages", () => {
     expect(msgs[1]!.content).not.toContain("PRIVCHAT-0 ");
   });
 
-  it("OpenRouter 413/context error is kind too_large, max_tokens 500", async () => {
+  it("OpenRouter 413/context error is kind too_large, max_tokens 1200", async () => {
     let body = "";
     const fetchFn = (async (_url: string, init: { body: string }) => {
       body = init.body;
@@ -138,6 +138,6 @@ describe("small model messages", () => {
         text: null, instruction: "x", groupId: null, cycleId: null },
       messages: [{ role: "user", content: "hi" }],
     })).rejects.toMatchObject({ kind: "too_large", status: 413 });
-    expect(JSON.parse(body).max_tokens).toBe(500);
+    expect(JSON.parse(body).max_tokens).toBe(1200);
   });
 });

@@ -205,16 +205,16 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: 1,
           agentId: "prosecutor",
           instruction:
-            "Give your opening statement: who you say committed the act, what you intend to prove, and the witness/exhibit proof you will use, citing evidence IDs. " +
-            "Do not invent facts.",
+            "Give your full opening statement (up to about 350 words): who you say committed the act, what you intend to prove, and the witness/exhibit proof you will use, citing evidence IDs. " +
+            "Speak fully, complete every sentence, and make a strong complete case. Do not invent facts.",
         }),
         step({
           kind: "opening",
           day: 1,
           agentId: "defense",
           instruction:
-            "Give your opening statement answering the Prosecutor: why the charge is not proved, pointing to gaps, contradictions " +
-            "or weak proof. Do not invent facts.",
+            "Give your full opening statement (up to about 350 words) answering the Prosecutor: why the charge is not proved, pointing to gaps, contradictions " +
+            "or weak proof. Speak fully, complete every sentence, and make a strong complete case. Do not invent facts.",
         }),
       );
     }
@@ -260,7 +260,7 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: day.number,
           agentId: "prosecutor",
           instruction:
-            "Give your closing argument against the Defense. Rebut their strongest points one by one. " +
+            "Give your full closing argument (up to about 350 words) against the Defense. Rebut their strongest points one by one. Speak fully and complete every sentence. " +
             "Use only witness proof and exhibits in the public record, cite evidence IDs, and " +
             "show how the burden of proof is met. Do not invent facts.",
         }),
@@ -269,7 +269,7 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: day.number,
           agentId: "defense",
           instruction:
-            "Give your closing argument against the Prosecution. Rebut their strongest points one by one. " +
+            "Give your full closing argument (up to about 350 words) against the Prosecution. Rebut their strongest points one by one. Speak fully and complete every sentence. " +
             "Use only witness proof and exhibits in the public record, cite evidence IDs, and " +
             "show where proof is weak, contradictory or leaves reasonable doubt. Do not invent facts.",
         }),
@@ -278,11 +278,15 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: day.number,
           agentId: "judge",
           instruction:
-            "Give your verdict now, in at most 300 words, with no predetermined result: decide who committed the act " +
-            "only from evidence proved in the public record. Use exactly this form:\n" +
+            "Give your verdict now, in up to about 450 words, with no predetermined result: decide who committed the act " +
+            "only from evidence proved in the public record. Speak fully and complete every sentence. Use exactly this form:\n" +
             "Verdict: Guilty\nor\nVerdict: Not guilty\nor\nVerdict: Not proven\n" +
             "Who committed the act (from the evidence): name the person, or 'not proven'.\n" +
-            "Key evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100",
+            "Key evidence (by ID): ...\nWeak points: ...\n" +
+            "Sentence: if Guilty, punish the convicted person here in detail — the accused's full name and details from the record, " +
+            "the offence proved, the exact punishment (what it is, its duration or amount, and any conditions), and why that punishment fits the evidence. " +
+            "If Not guilty or Not proven, state the acquittal/release in detail: who is acquitted or discharged, that they are free to go, and why the charge was not proved.\n" +
+            "Confidence: 0-100",
         }),
       );
     }

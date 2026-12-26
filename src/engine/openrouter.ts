@@ -16,6 +16,35 @@ const API = "https://openrouter.ai/api/v1";
 export const HARD_TIMEOUT_MS = 45000;
 export const MAX_TRIES_PER_MODEL = 2;
 export const MAX_MODELS_PER_TURN = 2;
+/** Output budget: Bangla/non-Latin scripts use far more tokens per
+ * word, so 500 truncated speeches mid-sentence. The request prompt
+ * stays short/bounded; this is only the reply allowance. */
+export const MAX_OUTPUT_TOKENS = 1200;
+/** Extra calls to finish a speech cut off by the output limit. */
+export const MAX_CONTINUATIONS = 2;
+export const CONTINUE_INSTRUCTION =
+  "Continue exactly where you stopped and finish your speech " +
+  "completely. Do not repeat anything you already said. Complete " +
+  "every sentence; never stop mid-sentence.";
+
+/** Word guidance per turn kind: speeches full, answers focused. */
+export function wordLimitForKind(kind: string): number {
+  if (kind === "verdict") return 450;
+  if (["opening", "closing", "argument", "accused_speech", "charge"]
+    .includes(kind)) return 350;
+  return 200;
+}
+
+/** Join a continuation onto a cut-off speech without losing words. */
+export function joinContinuation(partial: string, next: string): string {
+  if (!partial) return next;
+  if (!next) return partial;
+  if (/\s$/.test(partial) || /^\s/.test(next)) return partial + next;
+  // Cut between sentences: needs a space. Cut mid-word: join directly.
+  if (/[.!?।…]["'”’)]?$/.test(partial) && /^[\p{L}\p{N}"“‘(]/u.test(next))
+    return partial + " " + next;
+  return partial + next;
+}
 
 export interface FreeModel { id: string; name: string }
 type FetchFn = typeof fetch;
@@ -74,13 +103,28 @@ export function nextResetUtc(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
-export function cleanReply(text: string, maxWords = 180): string {
+export function cleanReply(text: string, maxWords = 200): string {
   const stripped = text
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
     .trim();
+  if (!stripped) return "";
   const words = stripped.split(/\s+/);
-  return words.length > maxWords ? words.slice(0, maxWords).join(" ") : stripped;
+  if (words.length <= maxWords) return stripped;
+  // Over the guidance: cut ONLY at a sentence boundary, never
+  // mid-sentence (the old hard word cut truncated Bangla speeches).
+  const head = words.slice(0, maxWords).join(" ");
+  const ends = [...head.matchAll(/[.!?।…]+["'”’)]?(?=\s|$)/g)];
+  const last = ends[ends.length - 1];
+  if (last && last.index !== undefined && last.index > head.length * 0.4)
+    return head.slice(0, last.index + last[0].length).trim();
+  // No sentence end inside the cap: extend to the next sentence end
+  // rather than cutting a sentence in half.
+  const rest = stripped.slice(head.length);
+  const nextEnd = rest.match(/[.!?।…]+["'”’)]?(?=\s|$)/);
+  if (nextEnd && nextEnd.index !== undefined)
+    return stripped.slice(0, head.length + nextEnd.index + nextEnd[0].length).trim();
+  return stripped;
 }
 
 const aborted = () => new ModelError("Paused.", "aborted");
@@ -150,7 +194,10 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
   let lastCallAt = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function callOnce(model: string, req: ModelRequest): Promise<string> {
+  async function rawCall(
+    model: string, req: ModelRequest,
+    messages: ModelRequest["messages"],
+  ): Promise<{ text: string; finishReason: string | null }> {
     const wait = lastCallAt + spacing - now();
     if (wait > 0) await abortableSleep(wait, req.signal, opts.sleep);
     if (req.signal?.aborted) throw aborted();
@@ -172,8 +219,8 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
         },
         body: JSON.stringify({
           model,
-          messages: req.messages,
-          max_tokens: 500,
+          messages,
+          max_tokens: MAX_OUTPUT_TOKENS,
           reasoning: { effort: "low", exclude: true },
           // Privacy rule stays on unless the user explicitly relaxed
           // it for this one turn.
@@ -197,18 +244,16 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
         throw plainHttpMessage(res.status, msg, model);
       }
       const data = JSON.parse(bodyText) as {
-        choices?: { message?: { content?: string | { text?: string }[] } }[];
+        choices?: {
+          message?: { content?: string | { text?: string }[] };
+          finish_reason?: string | null;
+        }[];
       };
       const content = data.choices?.[0]?.message?.content;
       const text = Array.isArray(content)
         ? content.map((p) => p.text ?? "").join("")
         : (content ?? "");
-      const cleaned = cleanReply(text, req.step.kind === "verdict" ? 300 : 180);
-      if (!cleaned)
-        throw new ModelError(
-          `${model} returned an empty reply. This happens with some ` +
-          `free models; retrying or changing model usually helps.`, "empty");
-      return cleaned;
+      return { text, finishReason: data.choices?.[0]?.finish_reason ?? null };
     } catch (err) {
       if (err instanceof ModelError) throw err;
       if (req.signal?.aborted) throw aborted();
@@ -223,6 +268,38 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
       clearTimeout(timer);
       req.signal?.removeEventListener("abort", onExternalAbort);
     }
+  }
+
+  /** One turn; if the output limit cuts the speech off
+   * (finish_reason "length"), continue it automatically. */
+  async function callOnce(
+    model: string, req: ModelRequest, attempt: number, modelIndex: number,
+  ): Promise<string> {
+    let { text, finishReason } = await rawCall(model, req, req.messages);
+    let full = text;
+    for (let c = 1; finishReason === "length" && c <= MAX_CONTINUATIONS; c++) {
+      opts.onNotice?.(
+        `${req.agent.label}'s speech was cut off by the model's reply ` +
+        `limit — continuing it now (continuation ${c} of ${MAX_CONTINUATIONS}).`);
+      req.onAttempt?.({
+        agentId: req.agent.id, agentLabel: req.agent.label,
+        provider: "OpenRouter", model, attempt: attempt + c,
+        modelIndex, startedAt: now(),
+      });
+      const next = await rawCall(model, req, [
+        ...req.messages,
+        { role: "assistant", content: full },
+        { role: "user", content: CONTINUE_INSTRUCTION },
+      ]);
+      full = joinContinuation(full, next.text);
+      finishReason = next.finishReason;
+    }
+    const cleaned = cleanReply(full, wordLimitForKind(req.step.kind));
+    if (!cleaned)
+      throw new ModelError(
+        `${model} returned an empty reply. This happens with some ` +
+        `free models; retrying or changing model usually helps.`, "empty");
+    return cleaned;
   }
 
   async function callWithRetry(req: ModelRequest): Promise<string> {
@@ -242,7 +319,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
           provider: "OpenRouter", model, attempt, modelIndex: mi, startedAt: now(),
         });
         try {
-          return await callOnce(model, req);
+          return await callOnce(model, req, attempt, mi);
         } catch (err) {
           lastError = err instanceof ModelError ? err
             : new ModelError(String(err), "network");

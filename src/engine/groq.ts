@@ -15,8 +15,10 @@
 // always announced on screen, never silent.
 
 import {
-  HARD_TIMEOUT_MS, MAX_MODELS_PER_TURN, MAX_TRIES_PER_MODEL,
+  CONTINUE_INSTRUCTION, HARD_TIMEOUT_MS, MAX_CONTINUATIONS,
+  MAX_MODELS_PER_TURN, MAX_OUTPUT_TOKENS, MAX_TRIES_PER_MODEL,
   ModelError, abortableSleep, cleanReply, isAbortError, isTooLarge,
+  joinContinuation, wordLimitForKind,
   type TestResult,
 } from "./openrouter";
 import type { ModelFn, ModelRequest } from "./types";
@@ -149,7 +151,10 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
   let lastCallAt = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function callOnce(model: string, req: ModelRequest): Promise<string> {
+  async function rawCall(
+    model: string, req: ModelRequest,
+    messages: ModelRequest["messages"],
+  ): Promise<{ text: string; finishReason: string | null }> {
     if (!opts.apiKey.trim())
       throw new ModelError(
         "No Groq key saved. Paste your Groq key on the Case screen, " +
@@ -175,8 +180,8 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
         },
         body: JSON.stringify({
           model,
-          messages: req.messages,
-          max_tokens: 500,
+          messages,
+          max_tokens: MAX_OUTPUT_TOKENS,
         }),
       });
       const bodyText = await res.text(); // still under the timeout
@@ -189,18 +194,16 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
         throw plainGroqMessage(res.status, msg, model);
       }
       const data = JSON.parse(bodyText) as {
-        choices?: { message?: { content?: string | { text?: string }[] } }[];
+        choices?: {
+          message?: { content?: string | { text?: string }[] };
+          finish_reason?: string | null;
+        }[];
       };
       const content = data.choices?.[0]?.message?.content;
       const text = Array.isArray(content)
         ? content.map((p) => p.text ?? "").join("")
         : (content ?? "");
-      const cleaned = cleanReply(text, req.step.kind === "verdict" ? 300 : 180);
-      if (!cleaned)
-        throw new ModelError(
-          `Groq model ${model} returned an empty reply. Retrying or ` +
-          `changing model usually helps.`, "empty");
-      return cleaned;
+      return { text, finishReason: data.choices?.[0]?.finish_reason ?? null };
     } catch (err) {
       if (err instanceof ModelError) throw err;
       if (req.signal?.aborted) throw aborted();
@@ -216,6 +219,37 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
       clearTimeout(timer);
       req.signal?.removeEventListener("abort", onExternalAbort);
     }
+  }
+
+  /** One turn; auto-continue a speech cut off by the output limit. */
+  async function callOnce(
+    model: string, req: ModelRequest, attempt: number, modelIndex: number,
+  ): Promise<string> {
+    let { text, finishReason } = await rawCall(model, req, req.messages);
+    let full = text;
+    for (let c = 1; finishReason === "length" && c <= MAX_CONTINUATIONS; c++) {
+      opts.onNotice?.(
+        `${req.agent.label}'s speech was cut off by the model's reply ` +
+        `limit — continuing it now (continuation ${c} of ${MAX_CONTINUATIONS}).`);
+      req.onAttempt?.({
+        agentId: req.agent.id, agentLabel: req.agent.label,
+        provider: "Groq", model, attempt: attempt + c,
+        modelIndex, startedAt: now(),
+      });
+      const next = await rawCall(model, req, [
+        ...req.messages,
+        { role: "assistant", content: full },
+        { role: "user", content: CONTINUE_INSTRUCTION },
+      ]);
+      full = joinContinuation(full, next.text);
+      finishReason = next.finishReason;
+    }
+    const cleaned = cleanReply(full, wordLimitForKind(req.step.kind));
+    if (!cleaned)
+      throw new ModelError(
+        `Groq model ${model} returned an empty reply. Retrying or ` +
+        `changing model usually helps.`, "empty");
+    return cleaned;
   }
 
   async function callWithRetry(req: ModelRequest): Promise<string> {
@@ -239,7 +273,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
           provider: "Groq", model, attempt, modelIndex: mi, startedAt: now(),
         });
         try {
-          return await callOnce(model, req);
+          return await callOnce(model, req, attempt, mi);
         } catch (err) {
           lastError = err instanceof ModelError ? err
             : new ModelError(String(err), "network");
