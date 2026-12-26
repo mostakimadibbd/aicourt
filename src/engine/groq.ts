@@ -29,6 +29,31 @@ export const DEFAULT_GROQ_MODELS = [
   "llama-3.1-8b-instant",
 ];
 export const DEFAULT_GROQ_MODEL = DEFAULT_GROQ_MODELS[0]!;
+export const GROQ_AUTO_ID = "groq:auto";
+export const GROQ_AUTO_NAME = "Groq auto (rotate free models)";
+/** Preferred rotation order: strong general models first, niche last. */
+export const PREFERRED_GROQ_MODELS = [
+  "llama-3.3-70b-versatile", "llama-3.1-8b-instant",
+  "qwen/qwen3-32b", "openai/gpt-oss-120b", "openai/gpt-oss-20b",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "meta-llama/llama-4-maverick-17b-128e-instruct",
+  "gemma2-9b-it", "mixtral-8x7b-32768", "allam-2-7b",
+];
+export function sortGroqModelIds(ids: string[]): string[] {
+  const rank = (id: string) => {
+    const clean = groqModelId(id);
+    if (clean === "allam-2-7b") return 1000;
+    const i = PREFERRED_GROQ_MODELS.indexOf(clean);
+    return i === -1 ? 500 : i;
+  };
+  return [...new Set(ids.map(groqModelId).filter((id) => id && id !== "auto"))]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+export function groqPickerOptions(models: GroqModel[]): GroqModel[] {
+  const ids = sortGroqModelIds(models.map((m) => m.id));
+  return [{ id: GROQ_AUTO_ID, name: GROQ_AUTO_NAME },
+    ...ids.map((id) => ({ id: groqPickerId(id), name: `Groq: ${id}` }))];
+}
 
 type FetchFn = typeof fetch;
 
@@ -67,12 +92,10 @@ export async function listGroqModels(
     const chat = (data.data ?? [])
       .filter((m) => m.active !== false)
       .filter((m) => !/whisper|tts|playai|guard|orpheus/i.test(m.id))
-      .map((m) => ({ id: groqPickerId(m.id), name: `Groq: ${m.id}` }))
-      .sort((a, b) => a.id.localeCompare(b.id));
+      .map((m) => groqModelId(m.id));
     if (!chat.length) return defaults;
-    // Defaults first (known-good), then the rest of the live list.
-    const rest = chat.filter((m) => !defaults.some((d) => d.id === m.id));
-    return [...defaults.filter((d) => chat.some((m) => m.id === d.id)), ...rest];
+    return sortGroqModelIds([...DEFAULT_GROQ_MODELS, ...chat])
+      .map((id) => ({ id: groqPickerId(id), name: `Groq: ${id}` }));
   } catch {
     return defaults;
   }
@@ -121,8 +144,8 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
   // Stay under typical free-tier request rates (~30/min).
   const spacing = opts.minSpacingMs ?? 2100;
   const timeoutMs = opts.timeoutMs ?? HARD_TIMEOUT_MS;
-  const fallbacks = (opts.fallbacks?.length ? opts.fallbacks : DEFAULT_GROQ_MODELS)
-    .map(groqModelId);
+  const fallbacks = sortGroqModelIds(
+    opts.fallbacks?.length ? opts.fallbacks : DEFAULT_GROQ_MODELS);
   let lastCallAt = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -197,8 +220,9 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
 
   async function callWithRetry(req: ModelRequest): Promise<string> {
     const chosen = opts.models[req.agent.id] ?? "";
-    const chain = (isGroqModel(chosen)
-      ? [groqModelId(chosen), ...fallbacks.filter((f) => f !== groqModelId(chosen))]
+    const chosenId = groqModelId(chosen);
+    const chain = (isGroqModel(chosen) && chosenId !== "auto"
+      ? [chosenId, ...fallbacks.filter((f) => f !== chosenId)]
       : [...fallbacks]
     ).slice(0, opts.maxModelsPerTurn ?? MAX_MODELS_PER_TURN);
     let lastError: ModelError = new ModelError("No Groq model available.", "http");
@@ -254,7 +278,8 @@ export async function testGroqConnection(
   apiKey: string, model: string,
   opts: { fetchFn?: FetchFn; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<TestResult> {
-  const id = groqModelId(model) || DEFAULT_GROQ_MODEL;
+  const raw = groqModelId(model);
+  const id = !raw || raw === "auto" ? DEFAULT_GROQ_MODEL : raw;
   if (!apiKey.trim())
     return { ok: false, model: id, status: null, kind: "auth",
       message: "Paste your Groq key first." };

@@ -10,8 +10,8 @@ import {
   testConnection, type FreeModel,
 } from "./engine/openrouter";
 import {
-  DEFAULT_GROQ_MODEL, createFallbackModel, createGroqModel,
-  groqModelId, groqPickerId, isGroqModel, listGroqModels,
+  DEFAULT_GROQ_MODEL, GROQ_AUTO_ID, GROQ_AUTO_NAME, createFallbackModel,
+  createGroqModel, groqModelId, groqPickerId, isGroqModel, listGroqModels, sortGroqModelIds,
   testGroqConnection, type GroqModel,
 } from "./engine/groq";
 import type { AttemptInfo, FailureInfo } from "./engine/types";
@@ -40,7 +40,12 @@ let models: Record<string, string> = {};
 let freeModels: FreeModel[] = [{ id: DEFAULT_MODEL, name: "OpenRouter Free (auto)" },
   { id: MOCK_MODEL, name: "Mock (offline test)" }];
 let groqModels: GroqModel[] = [];
-const allPickerModels = (): FreeModel[] => [...freeModels, ...groqModels];
+const selectedProvider = (): "groq" | "openrouter" =>
+  localStorage.getItem(PROVIDER_STORE) === "groq" ? "groq" : "openrouter";
+const pickerModels = (provider = selectedProvider()): FreeModel[] =>
+  provider === "groq"
+    ? [{ id: GROQ_AUTO_ID, name: GROQ_AUTO_NAME }]
+    : freeModels.filter((m) => !isGroqModel(m.id));
 let runner: TrialRunner | null = null;
 let trialId = "";
 let marks: Record<string, boolean> = {};
@@ -185,9 +190,9 @@ function download(url: string, name: string) {
 
 function setCase(c: CaseData) {
   caseData = c;
-  const provider = localStorage.getItem(PROVIDER_STORE) === "groq" ? "groq" : "openrouter";
+  const provider = selectedProvider();
   models = Object.fromEntries(c.agents.map((a) => [a.id,
-    provider === "groq" ? groqPickerId(groqFallbackId()) : DEFAULT_MODEL]));
+    provider === "groq" ? GROQ_AUTO_ID : DEFAULT_MODEL]));
   $("caseMsg").innerHTML = `<p class="notice">Case loaded: <b>${esc(c.name)}</b></p>`;
   $("caseInfo").innerHTML = `
     <h3>Cast</h3>
@@ -264,13 +269,13 @@ function groqFallbackId(): string {
   const custom = ($("groqCustom") as HTMLInputElement).value.trim();
   if (custom) return groqModelId(custom);
   const sel = $("groqModel") as HTMLSelectElement;
-  return groqModelId(sel.value || DEFAULT_GROQ_MODEL);
+  const v = groqModelId(sel.value || "auto");
+  return !v || v === "auto" ? DEFAULT_GROQ_MODEL : v;
 }
 function renderGroqModels() {
   const sel = $("groqModel") as HTMLSelectElement;
-  const saved = localStorage.getItem(GROQ_MODEL_STORE) ?? DEFAULT_GROQ_MODEL;
-  sel.innerHTML = groqModels.map((m) =>
-    `<option value="${esc(m.id)}" ${groqModelId(m.id) === saved ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const saved = localStorage.getItem(GROQ_MODEL_STORE) ?? "auto";
+  sel.innerHTML = `<option value="${GROQ_AUTO_ID}" selected>${GROQ_AUTO_NAME}</option>`;
 }
 async function refreshGroqModels() {
   groqModels = await listGroqModels(
@@ -312,7 +317,8 @@ function settings(): TrialSettings {
 }
 function renderSetup() {
   if (!caseData) return;
-  const opts = (sel: string) => allPickerModels().map((m) =>
+  const provider = selectedProvider();
+  const opts = (sel: string) => pickerModels(provider).map((m) =>
     `<option value="${esc(m.id)}" ${m.id === sel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
   const allGroq = caseData.agents.every((a) => isGroqModel(models[a.id] ?? ""));
   const allOr = caseData.agents.every((a) => !isGroqModel(models[a.id] ?? "")
@@ -332,9 +338,9 @@ function renderSetup() {
     override any single role below.</p>
     <p class="small" id="roleProviders"></p>
     <label>Model for all roles
-      <select id="allModels">${opts(DEFAULT_MODEL)}</select></label>
+      <select id="allModels">${opts(provider === "groq" ? GROQ_AUTO_ID : DEFAULT_MODEL)}</select></label>
     ${caseData.agents.map((a) => `<label>${esc(a.label)}
-      <select data-agent="${esc(a.id)}">${opts(models[a.id] ?? DEFAULT_MODEL)}</select></label>`).join("")}
+      <select data-agent="${esc(a.id)}">${opts(models[a.id] ?? (provider === "groq" ? GROQ_AUTO_ID : DEFAULT_MODEL))}</select></label>`).join("")}
     <label>Trial length
       <select id="mode">
         <option value="short">Short — 1 question per side per person</option>
@@ -355,17 +361,22 @@ function renderSetup() {
       `Failed calls may also try Groq if its key is saved. Mock is free and instant.`;
   };
   const roleSummary = () => {
+    if (provider === "groq") {
+      $("roleProviders").innerHTML =
+        `All roles: <b>${GROQ_AUTO_NAME}</b>`;
+      return;
+    }
     $("roleProviders").innerHTML = caseData!.agents.map((a) => {
       const m = models[a.id] ?? DEFAULT_MODEL;
       const who = m === MOCK_MODEL ? "Mock"
+        : m === GROQ_AUTO_ID ? GROQ_AUTO_NAME
         : isGroqModel(m) ? `Groq ${groqModelId(m)}` : `OpenRouter ${m}`;
       return `${esc(a.label)}: <b>${esc(who)}</b>`;
     }).join(" · ");
   };
   const applyProvider = (provider: "openrouter" | "groq") => {
     localStorage.setItem(PROVIDER_STORE, provider);
-    const value = provider === "groq"
-      ? groqPickerId(groqFallbackId()) : DEFAULT_MODEL;
+    const value = provider === "groq" ? GROQ_AUTO_ID : DEFAULT_MODEL;
     for (const a of caseData!.agents) models[a.id] = value;
     renderSetup();
   };
@@ -401,8 +412,8 @@ function modelFn(): ModelFn {
     if (!real || signature !== realSignature) {
       realSignature = signature;
       const notice = (m: string) => { notices.push(m); renderCourt(); };
-      const groqFallbacks = [groqFallback,
-        ...groqModels.map((m) => groqModelId(m.id)).filter((id) => id !== groqFallback)];
+      const groqFallbacks = sortGroqModelIds(
+        [groqFallback, ...groqModels.map((m) => m.id)]);
       real = createFallbackModel({
         openRouter: orKey ? createOpenRouterModel({
           apiKey: orKey, models,
@@ -564,7 +575,7 @@ function renderCourt() {
           ? `<button class="quiet" id="privacyRetry">Retry without privacy rule (this turn only)</button>` : ""}
       </div>
       <label>Change model${agent ? ` for ${esc(agent.label)}` : ""}
-        <select id="changeModel">${allPickerModels().map((m) =>
+        <select id="changeModel">${pickerModels().map((m) =>
           `<option value="${esc(m.id)}" ${m.id === models[agentId] ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
         </select></label>
       <button class="quiet" id="applyModel">Use this model and retry</button>`;

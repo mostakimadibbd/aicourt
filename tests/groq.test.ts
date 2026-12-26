@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  createFallbackModel, createGroqModel, listGroqModels,
-  testGroqConnection,
+  GROQ_AUTO_ID, createFallbackModel, createGroqModel, groqPickerOptions,
+  listGroqModels, sortGroqModelIds, testGroqConnection,
 } from "../src/engine/groq";
 import { ModelError, createOpenRouterModel } from "../src/engine/openrouter";
 import type { AttemptInfo, ModelRequest } from "../src/engine/types";
@@ -149,7 +149,8 @@ describe("Groq fallback", () => {
     }), { status: 200 }));
     const list = await listGroqModels("k", fetchFn as never);
     expect(list.map((m) => m.id)).toEqual(
-      ["groq:llama-3.3-70b-versatile", "groq:qwen-qwq-32b"]);
+      ["groq:llama-3.3-70b-versatile", "groq:llama-3.1-8b-instant",
+       "groq:qwen-qwq-32b"]);
     expect(list[0]!.name).toContain("Groq:");
   });
 
@@ -165,5 +166,35 @@ describe("Groq fallback", () => {
     const noKey = await testGroqConnection("", "llama-3.3-70b-versatile");
     expect(noKey.ok).toBe(false);
     expect(noKey.message).toContain("Groq key");
+  });
+
+  it("Groq auto first; llama before allam in picker/rotation order", () => {
+    const opts = groqPickerOptions([
+      { id: "groq:allam-2-7b", name: "Groq: allam-2-7b" },
+      { id: "groq:llama-3.1-8b-instant", name: "x" },
+      { id: "groq:llama-3.3-70b-versatile", name: "x" },
+    ]);
+    expect(opts[0]).toEqual({ id: GROQ_AUTO_ID,
+      name: "Groq auto (rotate free models)" });
+    expect(opts.map((o) => o.id)).toEqual([GROQ_AUTO_ID,
+      "groq:llama-3.3-70b-versatile", "groq:llama-3.1-8b-instant",
+      "groq:allam-2-7b"]);
+    expect(opts.some((o) => o.name.includes("OpenRouter"))).toBe(false);
+    expect(sortGroqModelIds(["allam-2-7b", "llama-3.3-70b-versatile"])[0])
+      .toBe("llama-3.3-70b-versatile");
+  });
+
+  it("Groq auto calls llama-3.3 first, never model 'auto'", async () => {
+    const seen: string[] = [];
+    const fetchFn = vi.fn(async (_u: string, init: { body: string }) => {
+      seen.push(JSON.parse(init.body).model);
+      return ok("ready");
+    });
+    const model = createGroqModel({ apiKey: "k",
+      models: { judge: GROQ_AUTO_ID },
+      fallbacks: ["allam-2-7b", "llama-3.3-70b-versatile"],
+      fetchFn: fetchFn as never, sleep: noSleep, minSpacingMs: 0 });
+    await expect(model(req)).resolves.toContain("ready");
+    expect(seen).toEqual(["llama-3.3-70b-versatile"]);
   });
 });
