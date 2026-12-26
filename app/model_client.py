@@ -117,16 +117,23 @@ def _mock_reply(messages: list[dict]) -> str:
     return "I have nothing to add beyond the public record."
 
 
-def call_model(model: str, messages: list[dict], on_attempt=None) -> str:
-    """The only model caller. model is 'mock' or an OpenRouter ':free' id."""
+def call_model(model: str, messages: list[dict], on_attempt=None,
+               user_key: str | None = None, allow_server_key: bool = False) -> str:
+    """The only model caller. model is 'mock' or an OpenRouter ':free' id.
+
+    Key choice: a visitor's own key (sent per request, never stored)
+    wins; the server key is used only when allow_server_key is True
+    (owner mode, unlocked with the access code). Strangers can never
+    spend the owner's quota.
+    """
     if model == MOCK_MODEL:
         return _clean_reply(_mock_reply(messages))
     if not model.endswith(":free"):
         raise ModelError(f"Model {model!r} is not a free (:free) model. Only :free models are allowed.")
-    key = api_key()
+    key = user_key or (api_key() if allow_server_key else None)
     if not key:
-        raise ModelError("OPENROUTER_API_KEY is not set on the server. Add it to .env (local) "
-                         "or your Vercel environment variables, or use the mock model.")
+        raise ModelError("Add your own OpenRouter API key on the page (free at openrouter.ai/keys), "
+                         "unlock owner mode with the access code, or use the mock model.")
     global _last_call_at
     with _lock:  # queue: serialize every real call
         for attempt in range(4):
@@ -202,9 +209,8 @@ def list_free_models(force: bool = False) -> list[dict]:
     return models
 
 
-def key_usage() -> dict | None:
-    """Free-model usage for today from OpenRouter, if a key is configured."""
-    key = api_key()
+def key_usage(key: str | None = None) -> dict | None:
+    """Free-model usage for today from OpenRouter for the given key."""
     if not key:
         return None
     try:

@@ -136,7 +136,8 @@ def _parse_recall(case: Case, text: str) -> list[str]:
     return chosen[:2]
 
 
-def next_turn(run_id: str) -> dict:
+def next_turn(run_id: str, user_key: str | None = None,
+              allow_server_key: bool = False) -> dict:
     """Execute exactly one step. Returns the run state summary."""
     run = db.get_run(run_id)
     if not run:
@@ -189,7 +190,8 @@ def next_turn(run_id: str) -> dict:
                 _instruction(case, step), prompts=load_prompts())
             reply = model_client.call_model(
                 model, messages,
-                on_attempt=lambda m: db.record_api_call(run_id, m))
+                on_attempt=lambda m: db.record_api_call(run_id, m),
+                user_key=user_key, allow_server_key=allow_server_key)
             if step["type"] == "private":
                 db.add_private(run_id, agent.label, agent.role, reply)
                 if agent.role == "accused":

@@ -30,11 +30,15 @@ app = FastAPI(title="AI Court")
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
-def check_access(x_access_code: str | None):
-    """Optional lock for public deployments: set AICOURT_ACCESS_CODE."""
+def is_owner(x_access_code: str | None) -> bool:
+    """Owner mode: the access code unlocks the server's OpenRouter key.
+
+    Everyone else is welcome too — they bring their own OpenRouter key
+    (sent per request in X-OpenRouter-Key, never stored or logged),
+    or use the mock model. Nobody can spend the owner's quota.
+    """
     required = os.environ.get("AICOURT_ACCESS_CODE")
-    if required and x_access_code != required:
-        raise HTTPException(401, "Access code required. Enter the code set in AICOURT_ACCESS_CODE.")
+    return bool(required) and x_access_code == required
 
 
 def case_preview(case_id: str, case: Case) -> dict:
@@ -64,7 +68,7 @@ def health():
     return {
         "ok": True,
         "key_configured": bool(model_client.api_key()),
-        "access_code_required": bool(os.environ.get("AICOURT_ACCESS_CODE")),
+        "owner_mode_available": bool(os.environ.get("AICOURT_ACCESS_CODE")),
         "calls_today_local": db.calls_today(),
         "storage": "temporary (/tmp) — downloads are your permanent copy"
                    if os.environ.get("VERCEL") else "SQLite file on this computer",
@@ -74,22 +78,24 @@ def health():
 
 
 @app.get("/api/models")
-def models(x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
+def models(x_access_code: str | None = Header(None),
+           x_openrouter_key: str | None = Header(None)):
     try:
         free = model_client.list_free_models()
         error = None
     except Exception:
         free, error = [], "Could not fetch OpenRouter's model list. You can type a :free model id manually, or use the mock model."
+    usage_key = x_openrouter_key or (model_client.api_key() if is_owner(x_access_code) else None)
     return {"models": free, "error": error,
-            "key_configured": bool(model_client.api_key()),
-            "usage": model_client.key_usage(), "calls_today_local": db.calls_today()}
+            "owner": is_owner(x_access_code),
+            "server_key_configured": bool(model_client.api_key()),
+            "usage": model_client.key_usage(usage_key),
+            "calls_today_local": db.calls_today()}
 
 
 @app.post("/api/cases")
 async def upload_case(file: UploadFile = File(...),
                       x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     data = await file.read()
     try:
         case = load_case_zip(data, file.filename or "case.zip")
@@ -101,13 +107,11 @@ async def upload_case(file: UploadFile = File(...),
 
 @app.get("/api/cases")
 def cases(x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     return {"cases": db.list_cases()}
 
 
 @app.get("/api/cases/{case_id}")
 def get_case(case_id: str, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     row = db.get_case(case_id)
     if not row:
         raise HTTPException(404, "Case not found. Upload the ZIP again.")
@@ -121,8 +125,8 @@ class RunRequest(BaseModel):
 
 
 @app.post("/api/runs")
-def create_run(req: RunRequest, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
+def create_run(req: RunRequest, x_access_code: str | None = Header(None),
+               x_openrouter_key: str | None = Header(None)):
     row = db.get_case(req.case_id)
     if not row:
         raise HTTPException(404, "Case not found. Upload the ZIP again.")
@@ -135,6 +139,10 @@ def create_run(req: RunRequest, x_access_code: str | None = Header(None)):
             raise HTTPException(400, f"Choose a model for {agent.label}.")
         if model != model_client.MOCK_MODEL and not model.endswith(":free"):
             raise HTTPException(400, f"{model!r} is not a free (:free) model. Only :free models or mock are allowed.")
+    if any(m != model_client.MOCK_MODEL for m in req.models.values()) \
+            and not x_openrouter_key and not is_owner(x_access_code):
+        raise HTTPException(401, "Add your own OpenRouter API key on the page (free from "
+                                 "OpenRouter), unlock owner mode, or choose the mock model.")
     run_id = db.create_run(req.case_id, req.mode, req.models, engine.build_plan(case, req.mode))
     return run_state(run_id)
 
@@ -161,22 +169,21 @@ def run_state(run_id: str) -> dict:
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     return run_state(run_id)
 
 
 @app.post("/api/runs/{run_id}/next")
-def next_turn(run_id: str, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
+def next_turn(run_id: str, x_access_code: str | None = Header(None),
+              x_openrouter_key: str | None = Header(None)):
     if not db.get_run(run_id):
         raise HTTPException(404, "Trial not found.")
-    engine.next_turn(run_id)
+    engine.next_turn(run_id, user_key=x_openrouter_key,
+                     allow_server_key=is_owner(x_access_code))
     return run_state(run_id)
 
 
 @app.post("/api/runs/{run_id}/pause")
 def pause(run_id: str, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     run = db.get_run(run_id)
     if not run:
         raise HTTPException(404, "Trial not found.")
@@ -188,7 +195,6 @@ def pause(run_id: str, x_access_code: str | None = Header(None)):
 @app.get("/api/runs/{run_id}/truth")
 def truth(run_id: str, x_access_code: str | None = Header(None)):
     """Revealed only after the verdict — enforced here, not just in the UI."""
-    check_access(x_access_code)
     run = db.get_run(run_id)
     if not run:
         raise HTTPException(404, "Trial not found.")
@@ -206,7 +212,6 @@ class ScoreRequest(BaseModel):
 
 @app.post("/api/runs/{run_id}/score")
 def score(run_id: str, req: ScoreRequest, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     run = db.get_run(run_id)
     if not run:
         raise HTTPException(404, "Trial not found.")
@@ -219,7 +224,6 @@ def score(run_id: str, req: ScoreRequest, x_access_code: str | None = Header(Non
 
 @app.get("/api/runs/{run_id}/transcript")
 def transcript(run_id: str, x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     run = db.get_run(run_id)
     if not run:
         raise HTTPException(404, "Trial not found.")
@@ -248,7 +252,6 @@ def transcript(run_id: str, x_access_code: str | None = Header(None)):
 
 @app.get("/api/runs")
 def runs(x_access_code: str | None = Header(None)):
-    check_access(x_access_code)
     out = []
     for r in db.list_runs():
         case = Case.from_dict(db.get_case(r["case_id"])["data"]) if db.get_case(r["case_id"]) else None

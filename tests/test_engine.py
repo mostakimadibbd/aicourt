@@ -54,9 +54,9 @@ def test_every_request_during_trial_is_secret_safe(monkeypatch):
     captured = []
     real_call = model_client.call_model
 
-    def capturing_call(model, messages, on_attempt=None):
+    def capturing_call(model, messages, on_attempt=None, **kw):
         captured.append(messages)
-        return real_call(model, messages, on_attempt=on_attempt)
+        return real_call(model, messages, on_attempt=on_attempt, **kw)
 
     monkeypatch.setattr(engine.model_client, "call_model", capturing_call)
     run_id = start_run(case, "short")

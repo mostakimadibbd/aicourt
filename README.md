@@ -61,9 +61,11 @@ This repo is Vercel-ready (`vercel.json`; Vercel's FastAPI preset finds
 1. Import the GitHub repo in Vercel (Framework Preset: **Other**).
 2. In **Settings → Environment Variables**, add:
    - `OPENROUTER_API_KEY` — your key (server-side only, never in the browser)
-   - `AICOURT_ACCESS_CODE` — a long code only you know. **Set this:**
-     without it, anyone who finds the URL could run trials and spend
-     your free quota.
+   - `AICOURT_ACCESS_CODE` — your owner code. Visitors don't need it:
+     they bring their own OpenRouter key (kept in their browser tab,
+     never stored on the server) or use the mock model. Entering the
+     owner code unlocks your server key so you don't paste yours.
+     Nobody can spend your quota without the code.
 3. Deploy. Open the URL, enter your access code, upload a case ZIP.
 
 **Honest Vercel limits:** Vercel has no permanent disk, so SQLite lives
@@ -119,8 +121,11 @@ account privacy settings. Still: use fictional cases, not real secrets.
 - The SQLite database (`data/aicourt.db` locally) contains private
   files and the TRUTH in plain text. Never share or commit it
   (`.gitignore` already excludes it and `.env`).
-- There is no user account system. Locally that's fine; on a public
-  deployment always set `AICOURT_ACCESS_CODE`.
+- There is no user account system. On a public deployment set
+  `AICOURT_ACCESS_CODE` so only you can use the server key; visitors
+  use their own keys. Visitor keys pass through the server to
+  OpenRouter per request and are never stored or logged — still,
+  only enter your key on a deployment you trust.
 - This is a fictional simulation for research, not legal advice.
 
 ## Tests

@@ -79,11 +79,18 @@
   <p class="small muted" id="healthLine">Checking server…</p>
 </header>
 <main>
-  <section class="card hidden" id="accessCard">
-    <div class="step"><b>🔒</b> Access code</div>
-    <p class="muted">This deployment is locked. Enter the access code (set by the owner in <code>AICOURT_ACCESS_CODE</code>).</p>
-    <div class="row"><input type="password" id="accessCode" placeholder="Access code" autocomplete="current-password">
-    <button id="accessBtn" style="flex:0 0 130px">Unlock</button></div>
+  <section class="card" id="accessCard">
+    <div class="step"><b>🔑</b> Your OpenRouter key — or owner mode</div>
+    <p class="muted">Anyone can use AI Court: paste <b>your own</b> free OpenRouter key
+    (get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>).
+    It stays in this browser tab only, is sent with each turn, and is never stored on the server.
+    The mock model needs no key at all.</p>
+    <div class="row"><input type="password" id="userKey" placeholder="Your OpenRouter API key (sk-or-…)" autocomplete="off">
+    <button id="userKeyBtn" style="flex:0 0 130px">Save key</button></div>
+    <p class="muted small" style="margin-top:14px">Owner? Enter the owner code instead — then the server's key is used and you don't need to paste yours.</p>
+    <div class="row"><input type="password" id="accessCode" placeholder="Owner code" autocomplete="current-password">
+    <button class="ghost" id="accessBtn" style="flex:0 0 130px">Owner mode</button></div>
+    <p class="small" id="keyStatus"></p>
   </section>
 
   <section class="card">
@@ -178,10 +185,10 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let caseData=null, runData=null, freeModels=[], autoRunning=false;
 const code=()=>sessionStorage.getItem("aicourt_code")||"";
+const userKey=()=>sessionStorage.getItem("aicourt_user_key")||"";
 async function api(path,opts={}){
-  opts.headers={...(opts.headers||{}),"X-Access-Code":code()};
+  opts.headers={...(opts.headers||{}),"X-Access-Code":code(),"X-OpenRouter-Key":userKey()};
   const r=await fetch(path,opts);
-  if(r.status===401){$("accessCard").classList.remove("hidden");throw new Error("Access code required.");}
   if(!r.ok){let d="Request failed ("+r.status+")";try{d=(await r.json()).detail||d}catch(e){} throw new Error(d);}
   return r;
 }
@@ -191,20 +198,29 @@ function msg(el,text,kind="error"){el.innerHTML=text?`<div class="${kind}">${esc
 
 async function loadHealth(){
   try{const h=await apiJson("/api/health");
-    $("healthLine").textContent=(h.key_configured?"OpenRouter key: set on server ✓":"OpenRouter key: not set — mock model only")
-      +" · Calls used today (this app): "+h.calls_today_local+" · Storage: "+h.storage;
-    if(h.access_code_required&&!code())$("accessCard").classList.remove("hidden");
+    $("healthLine").textContent="Bring your own free OpenRouter key, use owner mode, or try the mock model."
+      +" · Calls today (this app): "+h.calls_today_local+" · Storage: "+h.storage;
+    updateKeyStatus();
   }catch(e){$("healthLine").textContent="Server not reachable.";}
 }
+function updateKeyStatus(){
+  $("keyStatus").textContent=code()?"👑 Owner mode on — the server key will be used."
+    :userKey()?"✓ Your key is saved in this tab — your quota will be used."
+    :"No key yet — the mock model works, real models need a key or owner mode.";
+}
 $("accessBtn").onclick=async()=>{sessionStorage.setItem("aicourt_code",$("accessCode").value.trim());
-  try{await apiJson("/api/cases");$("accessCard").classList.add("hidden");toast("Unlocked ✓");init();}
-  catch(e){toast("Wrong access code");}};
+  const d=await apiJson("/api/models").catch(()=>null);
+  if(d&&d.owner){toast("Owner mode on 👑");}else{sessionStorage.removeItem("aicourt_code");toast("Wrong owner code");}
+  updateKeyStatus();loadModels();};
+$("userKeyBtn").onclick=()=>{const v=$("userKey").value.trim();
+  if(v)sessionStorage.setItem("aicourt_user_key",v);else sessionStorage.removeItem("aicourt_user_key");
+  $("userKey").value="";updateKeyStatus();loadModels();toast(v?"Key saved in this tab ✓":"Key removed");};
 
 async function loadModels(){
   try{const d=await apiJson("/api/models");freeModels=d.models||[];
     const usage=d.usage&&d.usage.used!=null?`OpenRouter free calls today: ${d.usage.used} / ${d.usage.limit}. `:"";
     $("usageLine").textContent=usage+"Calls made by this app today: "+d.calls_today_local+"."
-      +(d.error?" "+d.error:"")+(d.key_configured?"":" No API key on the server yet — the mock model still works.");
+      +(d.error?" "+d.error:"");
   }catch(e){$("usageLine").textContent=e.message;}
   const opts=`<option value="mock">Mock model (no API calls, for testing)</option>`+
     freeModels.map(m=>`<option value="${esc(m.id)}">${esc(m.name)} — ${esc(m.id)}</option>`).join("");
