@@ -38,7 +38,7 @@ const PROVIDER_STORE = "aicourt-provider";
 let caseData: CaseData | null = null;
 let models: Record<string, string> = {};
 let freeModels: FreeModel[] = [{ id: DEFAULT_MODEL, name: "OpenRouter Free (auto)" },
-  { id: MOCK_MODEL, name: "Mock (offline test)" }];
+  { id: MOCK_MODEL, name: "Mock (testing only — scripted, not AI)" }];
 let groqModels: GroqModel[] = [];
 const selectedProvider = (): "groq" | "openrouter" =>
   localStorage.getItem(PROVIDER_STORE) === "groq" ? "groq" : "openrouter";
@@ -106,7 +106,10 @@ Recall witnesses</pre>
     <p class="small muted">Your own keys stay on this device only and are sent
     only to their own provider. OpenRouter is tried first; if its models
     fail and a Groq key is saved, Groq is used automatically (announced on
-    screen). Mock needs no key.</p>
+    screen). Mock needs no key and is <b>testing only</b>: it is
+    scripted, not AI, and does not decide the case. Use a real model
+    for a real trial, where the AI argues from the evidence and the
+    Judge decides who committed the act.</p>
     <h3>OpenRouter</h3>
     <div class="row">
       <input type="password" id="key" placeholder="sk-or-..." autocomplete="off"
@@ -358,7 +361,7 @@ function renderSetup() {
     $("estimate").textContent =
       `About ${calls} model calls at most. At the OpenRouter free limit of ` +
       `50 a day, that is about ${days} day${days > 1 ? "s" : ""}. ` +
-      `Failed calls may also try Groq if its key is saved. Mock is free and instant.`;
+      `Failed calls may also try Groq if its key is saved. Mock (testing only, scripted) is free and instant.`;
   };
   const roleSummary = () => {
     if (provider === "groq") {
@@ -368,7 +371,7 @@ function renderSetup() {
     }
     $("roleProviders").innerHTML = caseData!.agents.map((a) => {
       const m = models[a.id] ?? DEFAULT_MODEL;
-      const who = m === MOCK_MODEL ? "Mock"
+      const who = m === MOCK_MODEL ? "Mock (testing only)"
         : m === GROQ_AUTO_ID ? GROQ_AUTO_NAME
         : isGroqModel(m) ? `Groq ${groqModelId(m)}` : `OpenRouter ${m}`;
       return `${esc(a.label)}: <b>${esc(who)}</b>`;

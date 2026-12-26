@@ -141,7 +141,7 @@ export interface TrialState {
   turns: Turn[];
   privateChat: PrivateMessage[];
   verdict: string | null;
-  verdictLabel: "Guilty" | "Not guilty" | null;
+  verdictLabel: "Guilty" | "Not guilty" | "Not proven" | null;
   callsUsed: number;
   error: string | null;
   errorKind?: string | null;

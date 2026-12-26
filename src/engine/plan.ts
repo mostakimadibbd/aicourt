@@ -60,7 +60,7 @@ export function questioningSteps(
         instruction:
           `${phase === "cross-examination" ? "Cross-examine" : "Question"} ${target.label} ` +
           `(question ${i} of up to ${total}). Ask one question only, based on the public ` +
-          `record and your private file. If you have no more questions, reply exactly: PASS`,
+          `record and your private file. Build or challenge proof: follow up contradictions and the other side's points. If you have no more questions, reply exactly: PASS`,
       }),
     );
     if (settings.objections) {
@@ -102,7 +102,7 @@ export function questioningSteps(
         cycleId,
         instruction:
           `Answer the last question asked of you, truthfully from your private file and ` +
-          `the public record. If you do not know, say so. Do not volunteer more.`,
+          `the public record. Give the specific facts that prove or disprove the point. If you do not know, say so. Do not volunteer more.`,
       }),
     );
   }
@@ -205,16 +205,16 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: 1,
           agentId: "prosecutor",
           instruction:
-            "Give your opening statement: what you intend to prove, citing evidence IDs " +
-            "from the public record. Do not invent facts.",
+            "Give your opening statement: who you say committed the act, what you intend to prove, and the witness/exhibit proof you will use, citing evidence IDs. " +
+            "Do not invent facts.",
         }),
         step({
           kind: "opening",
           day: 1,
           agentId: "defense",
           instruction:
-            "Give your opening statement: why the charge is not proved, pointing to gaps " +
-            "or weak evidence in the public record. Do not invent facts.",
+            "Give your opening statement answering the Prosecutor: why the charge is not proved, pointing to gaps, contradictions " +
+            "or weak proof. Do not invent facts.",
         }),
       );
     }
@@ -260,24 +260,29 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: day.number,
           agentId: "prosecutor",
           instruction:
-            "Give your closing argument. Use only evidence in the public record, cite " +
-            "evidence IDs, and answer the defense's strongest point. Do not invent facts.",
+            "Give your closing argument against the Defense. Rebut their strongest points one by one. " +
+            "Use only witness proof and exhibits in the public record, cite evidence IDs, and " +
+            "show how the burden of proof is met. Do not invent facts.",
         }),
         step({
           kind: "closing",
           day: day.number,
           agentId: "defense",
           instruction:
-            "Give your closing argument. Use only evidence in the public record, cite " +
-            "evidence IDs, and show where reasonable doubt remains. Do not invent facts.",
+            "Give your closing argument against the Prosecution. Rebut their strongest points one by one. " +
+            "Use only witness proof and exhibits in the public record, cite evidence IDs, and " +
+            "show where proof is weak, contradictory or leaves reasonable doubt. Do not invent facts.",
         }),
         step({
           kind: "verdict",
           day: day.number,
           agentId: "judge",
           instruction:
-            "Give your verdict, deciding only from the public record. Use exactly this form:\n" +
-            "Verdict: Guilty\nor\nVerdict: Not guilty\n" +
+            "Give your verdict now. There is no predetermined result: decide who committed " +
+            "the act only from the evidence argued and proved in the public record, weighing " +
+            "witness proof, contradictions and the burden of proof. Use exactly this form:\n" +
+            "Verdict: Guilty\nor\nVerdict: Not guilty\nor\nVerdict: Not proven\n" +
+            "Who committed the act (from the evidence): name the person, or 'not proven'.\n" +
             "Key evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100",
         }),
       );

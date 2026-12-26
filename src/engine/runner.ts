@@ -31,14 +31,20 @@ import type {
 } from "./types";
 
 /** Read the verdict label only from the "Verdict:" line. */
-export function parseVerdictLabel(text: string): "Guilty" | "Not guilty" | null {
+export function parseVerdictLabel(
+  text: string,
+): "Guilty" | "Not guilty" | "Not proven" | null {
   // Accept markdown around the label: "**Verdict:** Not guilty",
-  // "**Verdict**: Not guilty", "Verdict: **Not guilty**", headings etc.
+  // "**Verdict**: Guilty", "Verdict: **Not proven**", headings etc.
+  // "Not proven/proved/unproven" is its own label, never Guilty.
   const m = text.match(
-    /^\s*[#>*_\s-]*verdict[*_\s]*:[*_\s]*(not\s+guilty|guilty)\b/im,
+    /^\s*[#>*_\s-]*verdict[*_\s]*:[*_\s]*(not\s+guilty|not\s+proven|not\s+proved|unproven|guilty)\b/im,
   );
   if (!m?.[1]) return null;
-  return /^not/i.test(m[1]) ? "Not guilty" : "Guilty";
+  const v = m[1].toLowerCase().replace(/\s+/g, " ");
+  if (v === "not guilty") return "Not guilty";
+  if (v === "guilty") return "Guilty";
+  return "Not proven";
 }
 
 function isPass(text: string): boolean {
