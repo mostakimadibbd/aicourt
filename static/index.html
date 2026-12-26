@@ -288,7 +288,7 @@ main{gap:18px}
     <label><input type="radio" name="mode" value="short" checked>
       <b>⚡ Short trial</b><span class="small muted" id="shortEst">1 question per side per witness.</span></label>
     <label><input type="radio" name="mode" value="full">
-      <b>🏛️ Full trial</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
+      <b>🏛️ Full trial — long court process</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
   </div>
   <p class="small muted">Free: 50 calls/day. Progress saves every turn.</p>
   <div class="small" style="display:grid;gap:8px;margin:12px 0">
@@ -604,17 +604,19 @@ $("startBtn").onclick=async()=>{
   try{showRun(await apiJson(`/api/runs/${runData.run_id}/start`,{method:"POST"}));
     toast("Trial running on the server — it continues even if you close this page.");
     connectLive();
+    window._manualPause=false;
     const poll=setInterval(async()=>{
-      if(!runData){clearInterval(poll);return;}
+      if(!runData||window._manualPause){clearInterval(poll);return;}
       const r=await apiJson("/api/runs/"+runData.run_id+"/next",{method:"POST"}).catch(()=>null);
       if(!r)return;showRun(r);applyFilter();
       if(r.status==="completed"){clearInterval(poll);showPage("result");
         toast("🔨 Verdict delivered!");}
-      if(r.status==="paused"||r.status==="waiting_key")clearInterval(poll);
-    },4000);
+      if(r.status==="waiting_key")clearInterval(poll);
+      // paused/error from a busy free model: keep going automatically
+    },2500);
   }catch(e){toast(e.message);}
 };
-$("pauseBtn").onclick=async()=>{autoRunning=false;
+$("pauseBtn").onclick=async()=>{autoRunning=false;window._manualPause=true;
   try{showRun(await apiJson(`/api/runs/${runData.run_id}/pause`,{method:"POST"}));}catch(e){toast(e.message);}
   toast("Paused — progress is saved. Resume any time.");};
 $("downloadBtn").onclick=async()=>{

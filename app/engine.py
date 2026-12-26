@@ -58,6 +58,9 @@ def build_plan(case: Case, mode: str, settings: dict | None = None) -> list[dict
             plan.append({"type": "opening", "day": 1, "agent": "defense"})
         for witness_id in day.hear:
             plan += _hearing_steps(day.number, witness_id, limit, settings=settings)
+        if day.hear:  # daily argument round: both sides argue the evidence so far
+            plan.append({"type": "argument", "day": day.number, "agent": "prosecutor"})
+            plan.append({"type": "argument", "day": day.number, "agent": "defense"})
         if case.recall_day == day.number:
             plan.append({"type": "recall_choice", "day": day.number, "agent": "prosecutor"})
             plan.append({"type": "recall_choice", "day": day.number, "agent": "defense"})
@@ -67,6 +70,12 @@ def build_plan(case: Case, mode: str, settings: dict | None = None) -> list[dict
             plan.append({"type": "private", "day": day.number, "agent": "accused", "phase": "before closing"})
             plan.append({"type": "closing", "day": day.number, "agent": "prosecutor"})
             plan.append({"type": "closing", "day": day.number, "agent": "defense"})
+            plan.append({"type": "judge_lawyer_question", "day": day.number, "agent": "judge", "side": "prosecutor"})
+            plan.append({"type": "lawyer_answer", "day": day.number, "agent": "prosecutor"})
+            plan.append({"type": "judge_lawyer_question", "day": day.number, "agent": "judge", "side": "defense"})
+            plan.append({"type": "lawyer_answer", "day": day.number, "agent": "defense"})
+            plan.append({"type": "rebuttal", "day": day.number, "agent": "prosecutor"})
+            plan.append({"type": "rebuttal", "day": day.number, "agent": "defense"})
             plan.append({"type": "verdict", "day": day.number,
                              "agent": "jury" if settings["jury"] else "judge"})
     return plan
@@ -107,6 +116,23 @@ def _instruction(case: Case, step: dict) -> str:
                 f"This is question {step['q']} of {step['limit']} "
                 f"for your side. Ask ONE short, sharp question. Follow up on contradictions, gaps "
                 f"in time, and evidence IDs already in the record. Or reply with exactly: PASS")
+    if kind == "argument":
+        side = "prove the accused is guilty" if step["agent"] == "prosecutor" else "prove the accused is innocent / not proved guilty"
+        return (f"Argument round. Argue strongly to {side}, using ONLY evidence and testimony "
+                "already in the public record. Cite evidence IDs, point out contradictions in "
+                "the other side's case, explain what the police investigation proved or failed "
+                "to prove, and you may use a brief real-life style example or analogy to explain "
+                "your point — clearly as an analogy, never as a fact of this case. "
+                "Do not repeat your earlier words; build on what was just heard.")
+    if kind == "judge_lawyer_question":
+        who = "Prosecutor" if step.get("side") == "prosecutor" else "Defense Lawyer"
+        return f"Ask the {who} ONE hard question about the weakest point in their case. Output only the question."
+    if kind == "lawyer_answer":
+        return "Answer the Judge's question directly, citing evidence IDs from the record. Do not repeat your closing."
+    if kind == "rebuttal":
+        return ("Final rebuttal. Answer the other side's last argument point by point, cite the "
+                "strongest evidence IDs for your side, and end by telling the court the verdict "
+                "justice requires. Fresh words — do not repeat yourself.")
     if kind == "objection":
         return ("You may object to the question just asked, only on one ground: leading, "
                 "hearsay, speculation, or irrelevant. To object reply exactly: "

@@ -89,6 +89,26 @@ def _mock_reply(messages: list[dict]) -> str:
     system, user = messages[0]["content"], messages[1]["content"]
     task = user.split("YOUR TASK NOW\n")[-1]
     low = task.lower()
+    turn_no = user.count("[")
+    pick = lambda options: options[turn_no % len(options)]
+    if "argument round" in low or "final rebuttal" in low:
+        if "guilty" in low:
+            return pick([
+                "The evidence points one way: the timeline, the access, and the contradictions in the account all fit guilt, and no innocent explanation fits all three together.",
+                "Look at what the investigation actually proved, item by item — each exhibit removes one innocent possibility until only one account remains standing.",
+                "The defense asks you to doubt each fact separately; a court must weigh them together, and together they prove the charge."])
+        return pick([
+            "Suspicion is not proof: the investigation never closed the gaps in time and access, and a gap that big is reasonable doubt.",
+            "Every exhibit the prosecution relies on has an innocent explanation they never excluded — that is exactly what 'not proved' means.",
+            "The police work was incomplete, the key moments are unobserved, and my client should not pay for what the investigation failed to establish."])
+    if "hard question about the weakest point" in low:
+        return pick([
+            "Counsel, what is the single weakest link in your case, and why should this court not decide on it?",
+            "Counsel, which fact in this record most troubles your argument, and how do you answer it?"])
+    if "answer the judge's question" in low:
+        return pick([
+            "Your Honour, that point is answered by the evidence already in the record when it is read as a whole, not piece by piece.",
+            "Your Honour, we accept that gap exists, but it does not change the direction of the proved facts."])
     if "object to the question" in low:
         return "NO OBJECTION"
     if "rule on the objection" in low:
@@ -104,9 +124,16 @@ def _mock_reply(messages: list[dict]) -> str:
             return "PASS"
         if "remain silent" in low:
             return "I will speak. I did not do what the charge says, and I ask the court to judge only the evidence in the record."
-        return "Please tell the court, in your own words, exactly what you personally saw or did."
+        return pick([
+            "Please tell the court, in your own words, exactly what you personally saw or did.",
+            "Walk the court through that moment step by step — where were you, and what happened next?",
+            "What did you observe yourself, and what are you only assuming?",
+            "How sure are you of that timing, and what makes you sure?"])
     if "answer only the question" in low:
-        return "I can only confirm what I have already said. I don't know anything beyond that."
+        return pick([
+            "I can only confirm what I have already said. I don't know anything beyond that.",
+            "That is what I personally saw. Beyond that, I would only be guessing.",
+            "I remember the main facts clearly; the small details I cannot swear to."])
     if "read the charge" in low:
         return "This court is now in session. The charge in the public record will be tried on the evidence spoken in open court."
     if "verdict" in low:
