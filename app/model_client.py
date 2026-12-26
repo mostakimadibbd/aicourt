@@ -128,8 +128,9 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
     """
     if model == MOCK_MODEL:
         return _clean_reply(_mock_reply(messages))
-    if not model.endswith(":free"):
-        raise ModelError(f"Model {model!r} is not a free (:free) model. Only :free models are allowed.")
+    if not (model.endswith(":free") or model == "openrouter/free"):
+        raise ModelError(f"Model {model!r} is not a free model. Only :free models "
+                         "or the openrouter/free router are allowed.")
     key = user_key or (api_key() if allow_server_key else None)
     if not key:
         raise ModelError("Add your own OpenRouter API key on the page (free at openrouter.ai/keys), "
@@ -189,7 +190,9 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
             if resp.status_code in (401, 403):
                 raise ModelError("OpenRouter rejected the API key (401/403). Check OPENROUTER_API_KEY on the server.")
             if resp.status_code == 404:
-                raise ModelError(f"Model {model!r} was not found on OpenRouter. Pick a current :free model.")
+                raise ModelError(f"Model {model!r} is not available right now (some free models "
+                                 "have no provider that respects the no-data-collection rule). "
+                                 "Try openrouter/free, which always routes to an available free model.")
             raise ModelError(f"OpenRouter error {resp.status_code}. Press Next turn to retry.")
     raise ModelError("OpenRouter rate limit. Wait a minute, then press Next turn.")
 

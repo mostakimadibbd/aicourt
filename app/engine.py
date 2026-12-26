@@ -74,9 +74,11 @@ def _instruction(case: Case, step: dict) -> str:
     if kind == "charge":
         return "Read the charge from the public record and open the trial. Output only what you say in court."
     if kind == "opening":
-        return "Give your opening statement now."
+        return ("Give your opening statement now. Set the scene, name the evidence IDs you will "
+                "rely on, and tell the court the one question this trial must answer.")
     if kind == "closing":
-        return "Give your closing statement now, using only evidence in the public record (cite it by ID where you can)."
+        return ("Give your closing statement now. Walk the court through the strongest evidence "
+                "by ID, answer the other side's best point, and end with the verdict you ask for.")
     if kind == "verdict":
         return ("Give your verdict now, deciding only from the public record. Use exactly this shape:\n"
                 "Verdict: Guilty / Not guilty\nKey evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100")
@@ -84,7 +86,8 @@ def _instruction(case: Case, step: dict) -> str:
         w = case.agent(step["witness"])
         recall = " (recalled witness)" if step.get("recall") else ""
         return (f"You are questioning {w.label}{recall}. This is question {step['q']} of {step['limit']} "
-                f"for your side. Ask ONE short question, or reply with exactly: PASS")
+                f"for your side. Ask ONE short, sharp question. Follow up on contradictions, gaps "
+                f"in time, and evidence IDs already in the record. Or reply with exactly: PASS")
     if kind == "answer":
         return "Answer only the question just asked to you in the public record. If you do not know, say \"I don't know.\""
     if kind == "accused_speech":

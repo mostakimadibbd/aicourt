@@ -71,3 +71,17 @@ def test_server_key_never_used_for_strangers(monkeypatch):
         raise AssertionError("should have refused")
     except model_client.ModelError as exc:
         assert "your own OpenRouter" in str(exc)
+
+
+def test_openrouter_free_router_is_allowed_default():
+    case = _case()
+    models = {a["id"]: "openrouter/free" for a in case["agents"]}
+    r = client.post("/api/runs", json={"case_id": case["case_id"], "mode": "short", "models": models},
+                    headers={"X-Access-Code": "owner-test-code"})
+    assert r.status_code == 200
+
+
+def test_sample_case_one_click():
+    r = client.post("/api/cases/sample")
+    assert r.status_code == 200
+    assert "Bakery" in r.json()["name"] and len(r.json()["agents"]) == 8

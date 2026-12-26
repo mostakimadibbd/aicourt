@@ -105,6 +105,20 @@ async def upload_case(file: UploadFile = File(...),
     return case_preview(case_id, case)
 
 
+@app.post("/api/cases/sample")
+def sample_case():
+    """One-click sample case, built from the bundled sample-case folder."""
+    import io
+    import zipfile
+    folder = Path(__file__).resolve().parent.parent / "sample-case"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for path in sorted(folder.glob("*.txt")):
+            zf.write(path, path.name)
+    case = load_case_zip(buf.getvalue(), "sample-case.zip")
+    return case_preview(db.save_case(case.to_dict()), case)
+
+
 @app.get("/api/cases")
 def cases(x_access_code: str | None = Header(None)):
     return {"cases": db.list_cases()}
@@ -137,8 +151,9 @@ def create_run(req: RunRequest, x_access_code: str | None = Header(None),
         model = req.models.get(agent.id)
         if not model:
             raise HTTPException(400, f"Choose a model for {agent.label}.")
-        if model != model_client.MOCK_MODEL and not model.endswith(":free"):
-            raise HTTPException(400, f"{model!r} is not a free (:free) model. Only :free models or mock are allowed.")
+        if model not in (model_client.MOCK_MODEL, "openrouter/free") and not model.endswith(":free"):
+            raise HTTPException(400, f"{model!r} is not a free model. Only :free models, "
+                                     "openrouter/free, or mock are allowed.")
     if any(m != model_client.MOCK_MODEL for m in req.models.values()) \
             and not x_openrouter_key and not is_owner(x_access_code):
         raise HTTPException(401, "Add your own OpenRouter API key on the page (free from "
