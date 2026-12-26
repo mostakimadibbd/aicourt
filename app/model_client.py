@@ -160,7 +160,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         # Only route to providers that do not collect/train on data.
                         "provider": {"data_collection": "deny"},
                     },
-                    timeout=55,
+                    timeout=25,
                 )
             except httpx.HTTPError as exc:
                 raise ModelError(f"Could not reach OpenRouter ({type(exc).__name__}). "
@@ -176,7 +176,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                 except Exception:
                     raise ModelError("OpenRouter returned an unexpected reply. Press Next turn to retry.")
                 if not text:
-                    if attempt < 2:  # free router sometimes returns empty; retry
+                    if attempt < 1:  # free router sometimes returns empty; retry once
                         continue
                     raise ModelError("The model replied with empty text. Press Next turn to retry.")
                 return text
