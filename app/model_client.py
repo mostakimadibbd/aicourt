@@ -154,13 +154,14 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         "model": model,
                         "messages": messages,
                         "temperature": 0.7,
-                        "max_tokens": 3000,
-                        # Do not return hidden reasoning to us at all.
-                        "reasoning": {"exclude": True},
+                        "max_tokens": 2000,
+                        # Low effort so reasoning models speak instead of
+                        # thinking past the budget; never return reasoning.
+                        "reasoning": {"effort": "low", "exclude": True},
                         # Only route to providers that do not collect/train on data.
                         "provider": {"data_collection": "deny"},
                     },
-                    timeout=35,
+                    timeout=30,
                 )
             except httpx.HTTPError as exc:
                 raise ModelError(f"Could not reach OpenRouter ({type(exc).__name__}). "
@@ -187,7 +188,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         "buying $10 of credits). The trial is saved — resume after midnight UTC.")
                 retry_after = resp.headers.get("Retry-After", "")
                 wait_s = int(retry_after) if retry_after.isdigit() else 15 * (attempt + 1)
-                if wait_s > 25 or attempt == 3:
+                if wait_s > 10 or attempt >= 1:
                     raise ModelError(f"OpenRouter rate limit (20/minute). Wait about {wait_s} seconds, "
                                      "then press Next turn. Nothing was lost.")
                 time.sleep(wait_s)
