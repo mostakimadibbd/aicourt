@@ -110,11 +110,11 @@ def sample_case():
     """One-click sample case, built from the bundled sample-case folder."""
     import io
     import zipfile
-    folder = Path(__file__).resolve().parent.parent / "sample-case"
+    from .sample_case import SAMPLE_FILES
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        for path in sorted(folder.glob("*.txt")):
-            zf.write(path, path.name)
+        for name, text in SAMPLE_FILES.items():
+            zf.writestr(name, text)
     case = load_case_zip(buf.getvalue(), "sample-case.zip")
     return case_preview(db.save_case(case.to_dict()), case)
 
