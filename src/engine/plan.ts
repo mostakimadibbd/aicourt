@@ -278,9 +278,8 @@ export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep
           day: day.number,
           agentId: "judge",
           instruction:
-            "Give your verdict now. There is no predetermined result: decide who committed " +
-            "the act only from the evidence argued and proved in the public record, weighing " +
-            "witness proof, contradictions and the burden of proof. Use exactly this form:\n" +
+            "Give your verdict now, in at most 300 words, with no predetermined result: decide who committed the act " +
+            "only from evidence proved in the public record. Use exactly this form:\n" +
             "Verdict: Guilty\nor\nVerdict: Not guilty\nor\nVerdict: Not proven\n" +
             "Who committed the act (from the evidence): name the person, or 'not proven'.\n" +
             "Key evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100",

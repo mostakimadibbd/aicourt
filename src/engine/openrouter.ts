@@ -74,7 +74,7 @@ export function nextResetUtc(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
-export function cleanReply(text: string, maxWords = 400): string {
+export function cleanReply(text: string, maxWords = 180): string {
   const stripped = text
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
@@ -173,7 +173,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
         body: JSON.stringify({
           model,
           messages: req.messages,
-          max_tokens: 700,
+          max_tokens: 500,
           reasoning: { effort: "low", exclude: true },
           // Privacy rule stays on unless the user explicitly relaxed
           // it for this one turn.
@@ -203,7 +203,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
       const text = Array.isArray(content)
         ? content.map((p) => p.text ?? "").join("")
         : (content ?? "");
-      const cleaned = cleanReply(text);
+      const cleaned = cleanReply(text, req.step.kind === "verdict" ? 300 : 180);
       if (!cleaned)
         throw new ModelError(
           `${model} returned an empty reply. This happens with some ` +

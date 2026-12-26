@@ -26,6 +26,9 @@ import {
   reportToMarkdown, reportToText,
 } from "./engine/report";
 import type { CaseData, ModelFn, TrialSettings, TrialState } from "./engine/types";
+import {
+  CLERK_COLOR, agentColor, roleLabel, speakerName,
+} from "./engine/speakerColors";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
@@ -147,7 +150,7 @@ Recall witnesses</pre>
     <div id="courtMsg" role="status"></div>
     <div id="errorPanel"></div>
     <div id="exportCourt"></div>
-    <div class="transcript" id="transcript" aria-live="polite"></div>
+    <section class="transcript" id="transcript" aria-live="polite" aria-label="Trial transcript"></section>
     <button class="quiet jump" id="jump" hidden>Jump to latest</button>
     <div class="controls"><div class="inner">
       <button id="startPause">Start</button>
@@ -199,8 +202,17 @@ function setCase(c: CaseData) {
   $("caseMsg").innerHTML = `<p class="notice">Case loaded: <b>${esc(c.name)}</b></p>`;
   $("caseInfo").innerHTML = `
     <h3>Cast</h3>
-    <table>${c.agents.map((a) => `<tr><td>${esc(a.label)}</td>
-      <td class="muted">${esc(a.filename ?? "no file")}</td></tr>`).join("")}</table>
+    <table class="cast-table"><thead><tr><th>Person</th><th>Role</th><th>File</th></tr></thead>
+    <tbody>${c.agents.map((a) => {
+      const color = agentColor(a);
+      return `<tr style="--speaker:${color.light};--speaker-dark:${color.dark}">` +
+        `<td><span class="chip" aria-hidden="true"></span>` +
+        `<span class="person-name">${esc(speakerName(a))}</span></td>` +
+        `<td><span class="role-label">${esc(roleLabel(a.role))}</span></td>` +
+        `<td class="muted">${esc(a.filename ?? "no file")}</td></tr>`;
+    }).join("")}</tbody></table>
+    <p class="small muted">Each person keeps their colour in the courtroom
+    and in exports. Name and role are always written beside it.</p>
     <h3>File mapping</h3>
     <table>${c.mapping.map((m) => `<tr><td>${esc(m.filename)}</td>
       <td>${esc(m.goesTo)}</td></tr>`).join("")}</table>
@@ -625,12 +637,27 @@ function renderCourt() {
   const stick = nearBottom();
   let day = 0;
   $("transcript").innerHTML = st.turns.map((t) => {
-    const head = t.day !== day ? `<div class="dayhead">Day ${t.day}</div>` : "";
+    const head = t.day !== day ? `<h3 class="dayhead">Day ${t.day}</h3>` : "";
     day = t.day;
-    return `${head}<div class="turn ${t.role === "clerk" ? "clerk" : ""} ${t.kind === "verdict" ? "verdict" : ""}">
-      <span class="speaker">${esc(t.label)}${t.targetLabel && t.targetLabel !== t.label ? ` → ${esc(t.targetLabel)}` : ""}</span>
-      <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
-      <p>${esc(t.text)}</p></div>`;
+    const agent = caseData!.agents.find((a) => a.id === t.agentId);
+    const target = caseData!.agents.find((a) => a.id === t.targetId);
+    const color = agent ? agentColor(agent) : CLERK_COLOR;
+    const name = agent ? speakerName(agent) : t.label;
+    const to = target && target.id !== t.agentId
+      ? `<span class="addressee">→ ${esc(speakerName(target))} ` +
+        `<span class="to-role">(${esc(roleLabel(target.role))})</span></span>`
+      : t.targetLabel && t.targetLabel !== t.label
+        ? `<span class="addressee">→ ${esc(t.targetLabel)}</span>` : "";
+    return `${head}<article class="turn role-${t.role}${t.kind === "verdict" ? " verdict" : ""}"
+      data-role="${t.role}"${t.agentId ? ` data-speaker-id="${esc(t.agentId)}"` : ""}
+      style="--speaker:${color.light};--speaker-dark:${color.dark}">
+      <header class="who">
+        <span class="chip" aria-hidden="true"></span><span class="speaker">${esc(name)}</span>
+        <span class="role-label">${esc(roleLabel(t.role))}</span>${to}
+        <span class="seq">Day ${t.day} · No. ${t.seq}</span>
+        <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
+      </header>
+      <div class="words"><p>${esc(t.text)}</p></div></article>`;
   }).join("") || `<p class="muted">Press Start. The court will sit.</p>`;
   if (stick) window.scrollTo(0, document.body.scrollHeight);
   $("jump").hidden = stick;
@@ -638,8 +665,16 @@ function renderCourt() {
   for (const t of st.turns) for (const m of t.text.matchAll(/\b(E\d+)\b/g))
     if (!exhibits.has(m[1]!)) exhibits.set(m[1]!, `Day ${t.day}, ${t.label}`);
   $("sheetBody").innerHTML = `
-    <h3>Cast</h3><table>${caseData.agents.map((a) =>
-      `<tr><td>${esc(a.label)}</td><td class="muted">${esc(models[a.id] ?? "")}</td></tr>`).join("")}</table>
+    <h3>Cast</h3>
+    <table class="cast-table"><thead><tr><th>Person</th><th>Role</th></tr></thead>
+    <tbody>${caseData.agents.map((a) => {
+      const color = agentColor(a);
+      return `<tr style="--speaker:${color.light};--speaker-dark:${color.dark}">` +
+        `<td><span class="chip" aria-hidden="true"></span>` +
+        `<span class="person-name">${esc(speakerName(a))}</span></td>` +
+        `<td><span class="role-label">${esc(roleLabel(a.role))}</span></td></tr>`;
+    }).join("")}</tbody></table>
+    <p class="small muted">Colours match the transcript and exports.</p>
     <h3>Exhibits in the record</h3>
     ${exhibits.size ? `<table>${[...exhibits].map(([id, when]) =>
       `<tr><td>${id}</td><td>${esc(when)}</td></tr>`).join("")}</table>`
@@ -749,7 +784,16 @@ function renderVerdict() {
     <h2>Verdict</h2>
     <p class="verdict-big">${esc(st.verdictLabel ?? "—")}</p>
     ${conf ? `<p class="muted">Judge's confidence: ${esc(conf)} / 100</p>` : ""}
-    <div class="transcript"><div class="turn verdict"><p>${esc(st.verdict ?? "")}</p></div></div>
+    <div class="transcript">${(() => {
+      const judge = caseData.agents.find((a) => a.role === "judge");
+      const color = judge ? agentColor(judge) : CLERK_COLOR;
+      return `<article class="turn role-judge verdict" data-role="judge"
+        style="--speaker:${color.light};--speaker-dark:${color.dark}">
+        <header class="who"><span class="chip" aria-hidden="true"></span>` +
+        `<span class="speaker">${esc(judge ? speakerName(judge) : "Judge")}</span> ` +
+        `<span class="role-label">Judge</span> <span class="kind">verdict</span></header>
+        <div class="words"><p>${esc(st.verdict ?? "")}</p></div></article>`;
+    })()}</div>
     <h2>The truth</h2>
     ${caseData.truthFiles.map((f) => `<pre>${esc(f.text)}</pre>`).join("")}
     <h2>Score sheet</h2>

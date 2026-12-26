@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildMessages, trimPublicRecord, RECORD_BUDGET_CHARS,
-  RECORD_TRIM_MARKER,
+  PRIVATE_BUDGET_CHARS, TOTAL_REQUEST_BUDGET_CHARS, RECORD_TRIM_MARKER,
 } from "../src/engine/messages";
+import { COMMON_RULES } from "../src/engine/prompts";
 import { createOpenRouterModel, ModelError } from "../src/engine/openrouter";
 import { TrialRunner } from "../src/engine/runner";
 import { parseCaseFiles } from "../src/engine/zipLoader";
@@ -39,7 +40,7 @@ describe("small model messages", () => {
       privateChat: [{ fromId: "defense", label: "Defense", text: "PRIVCHAT" }],
     });
     const total = msgs.reduce((n, m) => n + m.content.length, 0);
-    expect(total).toBeLessThan(26000);
+    expect(total).toBeLessThan(16000);
     expect(msgs[0]!.content).toContain("SECRET-START");
     expect(msgs[0]!.content).toContain("SECRET-END");
     expect(msgs[1]!.content).toContain("PRIVCHAT");
@@ -81,7 +82,40 @@ describe("small model messages", () => {
     expect(notices.join(" ")).toMatch(/half-size/);
   });
 
-  it("OpenRouter 413/context error is kind too_large, max_tokens 700", async () => {
+  it("budgets are tight: record 8k, private 6k, total under 16k", () => {
+    expect(RECORD_BUDGET_CHARS).toBe(8000);
+    expect(PRIVATE_BUDGET_CHARS).toBe(6000);
+    expect(TOTAL_REQUEST_BUDGET_CHARS).toBeLessThanOrEqual(15000);
+    expect(COMMON_RULES).toContain("at most 180 words");
+    expect(COMMON_RULES).toContain("verdict: at most 300");
+  });
+
+  it("huge case: whole request bounded, secrecy kept", () => {
+    const caseData = parseCaseFiles({
+      ...minimalFiles(),
+      "accused.txt":
+        "Your name and role: Karim Uddin, accused\nSECRET-START " +
+        "x".repeat(60000) + " SECRET-END",
+    });
+    const accused = caseData.agents.find((a) => a.role === "accused")!;
+    const msgs = buildMessages({
+      agent: accused,
+      publicRecord: longRecord.repeat(4),
+      task: "Answer. " + "detail ".repeat(500),
+      privateChat: Array.from({ length: 50 }, (_, i) => ({
+        fromId: "defense", label: "Defense",
+        text: `PRIVCHAT-${i} ` + "y".repeat(500),
+      })),
+    });
+    const total = msgs.reduce((n, m) => n + m.content.length, 0);
+    expect(total).toBeLessThan(16000);
+    expect(total).toBeLessThanOrEqual(TOTAL_REQUEST_BUDGET_CHARS + 200);
+    expect(msgs[0]!.content).toContain("SECRET-START");
+    expect(msgs[1]!.content).toContain("PRIVCHAT-49"); // most recent kept
+    expect(msgs[1]!.content).not.toContain("PRIVCHAT-0 ");
+  });
+
+  it("OpenRouter 413/context error is kind too_large, max_tokens 500", async () => {
     let body = "";
     const fetchFn = (async (_url: string, init: { body: string }) => {
       body = init.body;
@@ -104,6 +138,6 @@ describe("small model messages", () => {
         text: null, instruction: "x", groupId: null, cycleId: null },
       messages: [{ role: "user", content: "hi" }],
     })).rejects.toMatchObject({ kind: "too_large", status: 413 });
-    expect(JSON.parse(body).max_tokens).toBe(700);
+    expect(JSON.parse(body).max_tokens).toBe(500);
   });
 });

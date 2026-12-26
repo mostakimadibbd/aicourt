@@ -17,12 +17,20 @@
 import { COMMON_RULES, ROLE_PROMPTS } from "./prompts";
 import type { Agent, ChatMessage, PrivateMessage } from "./types";
 
-/** Default cap for the public record in one request (~3k tokens). */
-export const RECORD_BUDGET_CHARS = 12000;
+/** Default cap for the public record in one request (~2k tokens). */
+export const RECORD_BUDGET_CHARS = 8000;
 /** Private file kept intact up to this; larger files trim the middle. */
-export const PRIVATE_BUDGET_CHARS = 8000;
+export const PRIVATE_BUDGET_CHARS = 6000;
 /** Most recent private-chat text kept in one request. */
-export const PRIVATE_CHAT_BUDGET_CHARS = 3000;
+export const PRIVATE_CHAT_BUDGET_CHARS = 2000;
+/** Clerk instruction cap; instructions are written concise. */
+export const TASK_BUDGET_CHARS = 800;
+/**
+ * Hard cap on the WHOLE request (prompts + private file + record +
+ * private chat + instruction), so one call never crosses a free
+ * provider's per-request limit. The record shrinks first to fit.
+ */
+export const TOTAL_REQUEST_BUDGET_CHARS = 15000;
 
 export const RECORD_TRIM_MARKER =
   "[earlier record trimmed to stay within model limits]";
@@ -85,40 +93,58 @@ export function trimPublicRecord(
 }
 
 export function buildMessages(input: BuildMessagesInput): ChatMessage[] {
-  const { agent, publicRecord, privateChat, task } = input;
-  const recordBudget = input.recordBudgetChars ?? RECORD_BUDGET_CHARS;
+  const { agent, publicRecord, privateChat } = input;
+  const task = trimMiddle(input.task, TASK_BUDGET_CHARS, "[instruction trimmed]");
   const privateBudget = input.privateBudgetChars ?? PRIVATE_BUDGET_CHARS;
+  const recordCap = input.recordBudgetChars ?? RECORD_BUDGET_CHARS;
 
-  const systemParts = [COMMON_RULES, ROLE_PROMPTS[agent.role]];
-  if (agent.privateText !== null) {
-    systemParts.push(
-      `YOUR PRIVATE FILE:\n${trimMiddle(agent.privateText, privateBudget, PRIVATE_TRIM_MARKER)}`,
-    );
-  } else {
-    systemParts.push("You have no private file.");
-  }
-
-  const record = trimPublicRecord(publicRecord, recordBudget);
-  const userParts = [`PUBLIC RECORD:\n${record || "(nothing yet)"}`];
+  const privateText = agent.privateText !== null
+    ? trimMiddle(agent.privateText, privateBudget, PRIVATE_TRIM_MARKER)
+    : null;
 
   // Defence in depth: even if a caller passes the private chat for
   // another role, it is dropped here.
   const maySeePrivateChat = agent.role === "defense" || agent.role === "accused";
+  let chatText: string | null = null;
   if (maySeePrivateChat && privateChat && privateChat.length > 0) {
     const lines = privateChat.map((m) => `${m.label}: ${m.text}`).join("\n");
     const chatBudget = Math.min(
-      PRIVATE_CHAT_BUDGET_CHARS, Math.max(500, Math.floor(recordBudget / 4)),
+      PRIVATE_CHAT_BUDGET_CHARS, Math.max(400, Math.floor(recordCap / 4)),
     );
-    const kept = lines.length <= chatBudget
+    chatText = lines.length <= chatBudget
       ? lines
       : `${RECORD_TRIM_MARKER}\n${lines.slice(lines.length - chatBudget)}`;
+  }
+
+  // Enforce the total budget: prompts + private file + chat +
+  // instruction are fixed first; the record takes what remains
+  // (never more than its own cap). Half-size retries pass smaller
+  // caps, which also shrink the total.
+  const fixedChars =
+    COMMON_RULES.length + ROLE_PROMPTS[agent.role].length +
+    (privateText ? privateText.length + 20 : 26) +
+    (chatText ? chatText.length + 90 : 0) +
+    task.length + 40;
+  const totalCap = Math.min(
+    TOTAL_REQUEST_BUDGET_CHARS,
+    recordCap + privateBudget + PRIVATE_CHAT_BUDGET_CHARS + 2000,
+  );
+  const recordBudget = Math.max(
+    600, Math.min(recordCap, totalCap - fixedChars));
+  const record = trimPublicRecord(publicRecord, recordBudget);
+
+  const systemParts = [COMMON_RULES, ROLE_PROMPTS[agent.role]];
+  systemParts.push(privateText !== null
+    ? `YOUR PRIVATE FILE:\n${privateText}`
+    : "You have no private file.");
+  const userParts = [`PUBLIC RECORD:\n${record || "(nothing yet)"}`];
+  if (chatText !== null) {
     userParts.push(
       `PRIVATE CONVERSATION (only you and your ${
         agent.role === "defense" ? "client, the Accused" : "Defense Lawyer"
-      } can see this):\n${kept}`,
+      } can see this):\n${chatText}`,
     );
   }
-
   userParts.push(`CLERK INSTRUCTION:\n${task}`);
 
   return [

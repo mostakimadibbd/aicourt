@@ -8,6 +8,10 @@
 // never part of a report (they are not inputs here at all).
 
 import type { CaseData, TrialState } from "./types";
+import {
+  CLERK_COLOR, agentColor, roleLabel, speakerColor, speakerName,
+  type SpeakerColor, type SpeakerRole,
+} from "./speakerColors";
 
 export const EXPORT_FORMATS = [
   { id: "pdf", label: "PDF" },
@@ -25,9 +29,18 @@ export interface ReportOptions {
   date?: Date;
 }
 
+export interface ReportPerson {
+  id: string | null; name: string; label: string;
+  role: SpeakerRole; roleLabel: string; color: SpeakerColor;
+}
+
 export interface ReportTurn {
   seq: number; day: number; kind: string;
   speaker: string; addressee: string | null; text: string;
+  /** Who is speaking: name, role and their colour. */
+  person: ReportPerson;
+  /** Who they are speaking to, where relevant. */
+  addresseePerson: ReportPerson | null;
 }
 
 export interface TrialReport {
@@ -35,7 +48,7 @@ export interface TrialReport {
   date: string;
   inProgress: boolean;
   statusLabel: string;
-  cast: { label: string; role: string; file: string | null }[];
+  cast: (ReportPerson & { file: string | null })[];
   publicRecord: string;
   exhibits: { id: string; firstMentionedBy: string; day: number }[];
   transcriptByDay: { day: number; turns: ReportTurn[] }[];
@@ -47,8 +60,9 @@ export interface TrialReport {
   scoreSheet: { point: string; marked: boolean }[] | null;
   /** Only after verdict AND includePrivate ticked, else null. */
   privateSection: {
-    chat: { label: string; text: string }[];
-    files: { label: string; filename: string | null; text: string }[];
+    chat: { label: string; text: string; person: ReportPerson }[];
+    files: { label: string; filename: string | null; text: string;
+      person: ReportPerson }[];
   } | null;
 }
 
@@ -58,6 +72,21 @@ export function buildReport(
   const completed = state.status === "completed" && !!state.verdict;
   const labelOf = (id: string | null) =>
     caseData.agents.find((a) => a.id === id)?.label ?? null;
+  const personOf = (id: string | null, fallbackLabel: string,
+    fallbackRole: SpeakerRole = "clerk"): ReportPerson => {
+    const agent = caseData.agents.find((a) => a.id === id);
+    if (agent) return {
+      id: agent.id, name: speakerName(agent), label: agent.label,
+      role: agent.role, roleLabel: roleLabel(agent.role),
+      color: agentColor(agent),
+    };
+    return {
+      id, name: fallbackLabel, label: fallbackLabel, role: fallbackRole,
+      roleLabel: roleLabel(fallbackRole),
+      color: fallbackRole === "clerk" ? CLERK_COLOR
+        : speakerColor(fallbackRole, id),
+    };
+  };
 
   const exhibits = new Map<string, { id: string; firstMentionedBy: string; day: number }>();
   for (const t of state.turns) {
@@ -68,10 +97,15 @@ export function buildReport(
   }
   const byDay = new Map<number, ReportTurn[]>();
   for (const t of state.turns) {
+    const addresseeLabel = t.targetLabel ?? labelOf(t.targetId ?? null);
     const turn: ReportTurn = {
       seq: t.seq, day: t.day, kind: t.kind, speaker: t.label,
-      addressee: t.targetLabel ?? labelOf(t.targetId ?? null),
+      addressee: addresseeLabel,
       text: t.text,
+      person: personOf(t.agentId, t.label, t.role),
+      addresseePerson: addresseeLabel && addresseeLabel !== t.label
+        ? personOf(t.targetId ?? null, addresseeLabel)
+        : null,
     };
     byDay.set(t.day, [...(byDay.get(t.day) ?? []), turn]);
   }
@@ -83,7 +117,7 @@ export function buildReport(
     inProgress: !completed,
     statusLabel: completed ? "Trial complete" : "Trial in progress",
     cast: caseData.agents.map((a) => ({
-      label: a.label, role: a.role, file: a.filename,
+      ...personOf(a.id, a.label, a.role), file: a.filename,
     })),
     publicRecord: caseData.publicRecordStart,
     exhibits: [...exhibits.values()],
@@ -101,19 +135,29 @@ export function buildReport(
       : null,
     privateSection: completed && options.includePrivate
       ? {
-          chat: state.privateChat.map((m) => ({ label: m.label, text: m.text })),
+          chat: state.privateChat.map((m) => ({
+            label: m.label, text: m.text,
+            person: personOf(m.fromId, m.label),
+          })),
           files: caseData.agents
             .filter((a) => a.privateText)
-            .map((a) => ({ label: a.label, filename: a.filename, text: a.privateText! })),
+            .map((a) => ({
+              label: a.label, filename: a.filename, text: a.privateText!,
+              person: personOf(a.id, a.label, a.role),
+            })),
         }
       : null,
   };
 }
 
+const personLine = (person: ReportPerson) =>
+  person.name === person.roleLabel
+    ? person.name
+    : `${person.name} (${person.roleLabel})`;
 const speakerLine = (t: ReportTurn) =>
-  t.addressee && t.addressee !== t.speaker
-    ? `${t.speaker} → ${t.addressee}`
-    : t.speaker;
+  t.addresseePerson
+    ? `${personLine(t.person)} → ${personLine(t.addresseePerson)}`
+    : personLine(t.person);
 
 export function reportToMarkdown(r: TrialReport): string {
   const out: string[] = [];
@@ -121,7 +165,8 @@ export function reportToMarkdown(r: TrialReport): string {
   if (r.inProgress) out.push(`\n**Trial in progress** — no verdict yet.`);
   out.push(`\nDate: ${r.date}`);
   out.push(`\n## Cast\n`);
-  for (const c of r.cast) out.push(`- ${c.label} (${c.role})${c.file ? ` — ${c.file}` : ""}`);
+  for (const c of r.cast)
+    out.push(`- ${personLine(c)}${c.file ? ` — ${c.file}` : ""}`);
   out.push(`\n## Public record\n\n${r.publicRecord}`);
   out.push(`\n## Exhibits\n`);
   if (r.exhibits.length)
@@ -132,7 +177,7 @@ export function reportToMarkdown(r: TrialReport): string {
   for (const d of r.transcriptByDay) {
     out.push(`\n### Day ${d.day}`);
     for (const t of d.turns)
-      out.push(`\n**[${t.seq}] ${speakerLine(t)}** (${t.kind.replace(/_/g, " ")})\n\n${t.text}`);
+      out.push(`\n**[Day ${t.day} · No. ${t.seq}] ${speakerLine(t)}** (${t.kind.replace(/_/g, " ")})\n\n${t.text}`);
   }
   if (r.verdict) {
     out.push(`\n## Verdict\n\n**${r.verdictLabel ?? ""}**` +
@@ -151,10 +196,11 @@ export function reportToMarkdown(r: TrialReport): string {
   if (r.privateSection) {
     out.push(`\n## Private material (included at your request)`);
     out.push(`\n### Defense–Accused private consultation`);
-    for (const m of r.privateSection.chat) out.push(`\n**${m.label}:** ${m.text}`);
+    for (const m of r.privateSection.chat)
+      out.push(`\n**${personLine(m.person)}:** ${m.text}`);
     out.push(`\n### Private files`);
     for (const f of r.privateSection.files)
-      out.push(`\n#### ${f.label}${f.filename ? ` (${f.filename})` : ""}\n\n${f.text}`);
+      out.push(`\n#### ${personLine(f.person)}${f.filename ? ` (${f.filename})` : ""}\n\n${f.text}`);
   }
   return out.join("\n") + "\n";
 }
@@ -189,8 +235,6 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
       : d.toLocaleDateString("en-GB",
           { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   })();
-  const roleName = (role: string) =>
-    role.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   const toc: [string, string][] = [
     ["cast", "Cast"], ["record", "Public record"], ["exhibits", "Exhibits"],
     ["transcript", "Transcript"],
@@ -267,24 +311,52 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   tr { break-inside: avoid; page-break-inside: avoid; }
   .file { font-family: ui-monospace, Menlo, monospace; font-size: 9pt;
     color: var(--muted); }
-  /* Script */
-  .turn { display: grid; grid-template-columns: 168px 1fr; gap: 4px 20px;
-    margin: 0 0 15px; }
+  /* Script: each person has their role colour (shade per witness /
+     complainant). Name + role text always shown — colour is a guide,
+     never the only identifier. */
+  .chip { display: inline-block; width: .72em; height: .72em;
+    border-radius: 2px; background: var(--c, var(--muted));
+    margin-right: .45em; vertical-align: baseline;
+    print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .legend-note { color: var(--muted); font-size: 9.5pt; font-style: italic; }
+  .cast-table .person-name { font-weight: bold; }
+  .cast-table .role-label { font-variant: small-caps; letter-spacing: .05em; }
+  .turn { --c: var(--speaker, var(--muted));
+    display: grid; grid-template-columns: 188px 1fr; gap: 4px 20px;
+    margin: 0 0 15px; border-left: 3px solid var(--c); padding-left: 14px;
+    print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .turn .who { text-align: right; break-after: avoid; page-break-after: avoid; }
   .speaker { font-variant: small-caps; letter-spacing: .04em; font-weight: bold;
-    font-size: 10.5pt; }
+    font-size: 10.5pt; color: var(--c); }
+  .role-label { display: block; font-variant: small-caps;
+    letter-spacing: .09em; font-size: 8.5pt; font-weight: bold; color: var(--c); }
   .addressee { display: block; font-style: italic; color: var(--muted);
     font-size: 9.5pt; }
+  .addressee .to-role { font-variant: small-caps; font-style: normal;
+    letter-spacing: .05em; }
   .seq { display: block; color: var(--muted); font-size: 8.5pt; }
   .kind { display: block; color: var(--muted); font-size: 8.5pt;
     font-variant: small-caps; letter-spacing: .08em; }
+  /* Screen: words carry a subtle tint of the speaker colour. */
+  .turn .words { color: color-mix(in srgb, var(--c) 16%, var(--ink)); }
   .turn .words p:last-child { margin-bottom: 0; }
+  /* Clerk / day releases: neutral, distinct, quiet. */
+  .turn.role-clerk { border-left-style: dashed; }
+  .turn.role-clerk .words { color: var(--muted); font-style: italic; }
+  @media screen and (prefers-color-scheme: dark) {
+    :root { --ink: #ece4d8; --muted: #a89a8a; --accent: #d98a97; --rule: #3a322a; }
+    body { background: #100d0b; }
+    main { background: #171310; box-shadow: none; }
+    .noprint { background: #201a16; color: #cbbfab; }
+    .turn { --c: var(--speaker-dark, var(--speaker, var(--muted))); }
+  }
   @media (max-width: 560px) {
     main { padding: 26px 20px 40px; }
     .cover { padding-top: 40px; } .cover h1 { font-size: 26pt; }
     .turn { grid-template-columns: 1fr; gap: 2px; }
     .turn .who { text-align: left; }
     .seq, .kind { display: inline; margin-left: 8px; }
+    .role-label { display: inline; margin-left: 8px; }
     .addressee { display: inline; margin-left: 6px; }
   }
   /* Verdict + appendix */
@@ -303,6 +375,8 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
     letter-spacing: .5em; }
   @media print {
     body { background: #fff; font-size: 11pt; }
+    .turn { --c: var(--speaker, var(--muted)); }
+    .turn .words, .turn.role-clerk .words { color: #1a1712; }
     main { box-shadow: none; max-width: none; padding: 0; }
     .noprint { display: none !important; }
     .cover { padding-top: 96px; break-after: page; page-break-after: always; }
@@ -320,10 +394,15 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   <p class="date">${esc(longDate)}</p>
   <div class="cover-cast">
     <h2 id="cast">Cast</h2>
-    <table><thead><tr><th>Person</th><th>Role</th></tr></thead><tbody>${
+    <table class="cast-table"><thead><tr><th>Person</th><th>Role</th></tr></thead><tbody>${
       r.cast.map((c) =>
-        `<tr><td>${esc(c.label)}</td><td>${esc(roleName(c.role))}</td></tr>`).join("")}
+        `<tr style="--c:${c.color.light};--speaker-dark:${c.color.dark}">` +
+        `<td><span class="chip" aria-hidden="true"></span>` +
+        `<span class="person-name">${esc(c.name)}</span></td>` +
+        `<td><span class="role-label" style="color:var(--c)">${esc(c.roleLabel)}</span></td></tr>`).join("")}
     </tbody></table>
+    <p class="legend-note">Each person keeps their colour through the
+    transcript. The name and role are always written beside it.</p>
   </div>
 </header>
 <nav class="toc"><div class="toc-title">Contents</div><ol>${
@@ -341,13 +420,18 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
   for (const d of r.transcriptByDay) {
     parts.push(`<h3 class="day">Day ${d.day}</h3>`);
     for (const t of d.turns) {
-      parts.push(`<div class="turn"><div class="who">
-        <span class="speaker">${esc(t.speaker)}</span>${
-        t.addressee && t.addressee !== t.speaker
-          ? `<span class="addressee">→ ${esc(t.addressee)}</span>` : ""}
-        <span class="seq">No. ${t.seq}</span>
-        <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span></div>
-        <div class="words">${paras(t.text)}</div></div>`);
+      parts.push(`<article class="turn role-${t.person.role}" data-role="${t.person.role}"${
+        t.person.id ? ` data-speaker-id="${esc(t.person.id)}"` : ""}
+        style="--speaker:${t.person.color.light};--speaker-dark:${t.person.color.dark}">
+        <header class="who">
+        <span class="chip" aria-hidden="true"></span><span class="speaker">${esc(t.person.name)}</span>
+        <span class="role-label">${esc(t.person.roleLabel)}</span>${
+        t.addresseePerson
+          ? `<span class="addressee">→ ${esc(t.addresseePerson.name)} ` +
+            `<span class="to-role">(${esc(t.addresseePerson.roleLabel)})</span></span>` : ""}
+        <span class="seq">Day ${t.day} · No. ${t.seq}</span>
+        <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span></header>
+        <div class="words">${paras(t.text)}</div></article>`);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
   }
@@ -377,11 +461,14 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
       <h2>Private material (included at your request)</h2>
       <h3>Defense–Accused private consultation</h3>${
       r.privateSection.chat.map((m) =>
-        `<div class="turn"><div class="who"><span class="speaker">${esc(m.label)}</span></div>
-         <div class="words">${paras(m.text)}</div></div>`).join("")}
+        `<article class="turn role-${m.person.role}" data-role="${m.person.role}"
+         style="--speaker:${m.person.color.light};--speaker-dark:${m.person.color.dark}">
+         <header class="who"><span class="chip" aria-hidden="true"></span><span class="speaker">${esc(m.person.name)}</span>
+         <span class="role-label">${esc(m.person.roleLabel)}</span></header>
+         <div class="words">${paras(m.text)}</div></article>`).join("")}
       <h3>Private files</h3>${
       r.privateSection.files.map((f) =>
-        `<h3>${esc(f.label)}${f.filename ? ` <span class="file">(${esc(f.filename)})</span>` : ""}</h3>${paras(f.text)}`).join("")}
+        `<h3 style="--c:${f.person.color.light}"><span class="chip" aria-hidden="true"></span>${esc(f.person.name)} (${esc(f.person.roleLabel)})${f.filename ? ` <span class="file">(${esc(f.filename)})</span>` : ""}</h3>${paras(f.text)}`).join("")}
       </section>`);
   }
   parts.push(`<p class="endmark">❦</p></main></body></html>`);
@@ -407,7 +494,12 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   if (r.inProgress) p("Trial in progress — no verdict yet.", true);
   p(`Date: ${r.date}`);
   h("Cast", HeadingLevel.HEADING_1);
-  for (const c of r.cast) p(`${c.label} (${c.role})${c.file ? ` — ${c.file}` : ""}`);
+  for (const c of r.cast)
+    children.push(new Paragraph({ children: [
+      new TextRun({ text: "■ ", color: c.color.hex.slice(1) }),
+      new TextRun({ text: c.name, bold: true, color: c.color.hex.slice(1) }),
+      new TextRun({ text: ` — ${c.roleLabel}${c.file ? ` (${c.file})` : ""}` }),
+    ] }));
   h("Public record", HeadingLevel.HEADING_1);
   body(r.publicRecord);
   h("Exhibits", HeadingLevel.HEADING_1);
@@ -420,8 +512,14 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   for (const d of r.transcriptByDay) {
     h(`Day ${d.day}`, HeadingLevel.HEADING_2);
     for (const t of d.turns) {
-      children.push(new Paragraph({ keepNext: true, children: [new TextRun({
-        text: `[${t.seq}] ${speakerLine(t)} (${t.kind.replace(/_/g, " ")})`, bold: true })] }));
+      children.push(new Paragraph({ keepNext: true, children: [
+        new TextRun({ text: "■ ", color: t.person.color.hex.slice(1) }),
+        new TextRun({ text: `[Day ${t.day} · No. ${t.seq}] `,
+          color: "6B6257" }),
+        new TextRun({ text: speakerLine(t), bold: true,
+          color: t.person.color.hex.slice(1) }),
+        new TextRun({ text: ` (${t.kind.replace(/_/g, " ")})`, color: "6B6257" }),
+      ] }));
       body(t.text);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
@@ -443,10 +541,17 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   if (r.privateSection) {
     h("Private material (included at your request)", HeadingLevel.HEADING_1);
     h("Defense–Accused private consultation", HeadingLevel.HEADING_2);
-    for (const m of r.privateSection.chat) { p(m.label, true); body(m.text); }
+    for (const m of r.privateSection.chat) {
+      children.push(new Paragraph({ keepNext: true, children: [
+        new TextRun({ text: "■ ", color: m.person.color.hex.slice(1) }),
+        new TextRun({ text: personLine(m.person), bold: true,
+          color: m.person.color.hex.slice(1) }),
+      ] }));
+      body(m.text);
+    }
     h("Private files", HeadingLevel.HEADING_2);
     for (const f of r.privateSection.files) {
-      h(`${f.label}${f.filename ? ` (${f.filename})` : ""}`, HeadingLevel.HEADING_3);
+      h(`${personLine(f.person)}${f.filename ? ` (${f.filename})` : ""}`, HeadingLevel.HEADING_3);
       body(f.text);
     }
   }

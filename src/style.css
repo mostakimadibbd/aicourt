@@ -42,6 +42,16 @@ pre{white-space:pre-wrap;font:13.5px/1.6 ui-monospace,Menlo,monospace;background
 .error{border-left:3px solid var(--accent);padding:8px 12px;margin:12px 0;color:var(--accent);font-weight:600}
 .check{display:flex;gap:10px;align-items:flex-start}
 .check input{width:20px;height:20px;min-height:0;margin-top:3px;flex:0 0 auto}
+/* Speaker identity: role colour + per-person shade. Name and role
+   text always shown — colour is a guide, never the only identifier. */
+.chip{display:inline-block;width:.72em;height:.72em;border-radius:2px;
+  background:var(--speaker,var(--muted));margin-right:.45em;vertical-align:baseline}
+html[data-theme="dark"] .chip{background:var(--speaker-dark,var(--speaker,var(--muted)))}
+.person-name{font-weight:700}
+.role-label{font-variant:small-caps;letter-spacing:.09em;font-size:.82em;
+  font-weight:700;color:var(--speaker,var(--muted))}
+html[data-theme="dark"] .role-label{color:var(--speaker-dark,var(--speaker,var(--muted)))}
+.cast-table .role-label{font-size:.95em}
 /* Courtroom: transcript as a printed script */
 .topbar{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--line);
   padding:10px 0;font-size:13.5px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;z-index:5}
@@ -50,11 +60,23 @@ pre{white-space:pre-wrap;font:13.5px/1.6 ui-monospace,Menlo,monospace;background
 .dayhead{text-align:center;letter-spacing:.25em;text-transform:uppercase;font-size:13px;
   color:var(--muted);margin:34px 0 18px;font-family:inherit}
 .dayhead::before,.dayhead::after{content:" — "}
-.turn{margin:0 0 20px}
-.turn .speaker{font-variant:small-caps;letter-spacing:.06em;font-weight:700;font-size:16px}
-.turn .kind{color:var(--muted);font-size:13px;font-style:italic}
+.turn{--c:var(--speaker,var(--muted));margin:0 0 20px;
+  border-left:3px solid var(--c);padding-left:14px}
+html[data-theme="dark"] .turn{--c:var(--speaker-dark,var(--speaker,var(--muted)))}
+.turn .who{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.turn .speaker{font-variant:small-caps;letter-spacing:.06em;font-weight:700;
+  font-size:16px;color:var(--c)}
+.turn .role-label{color:var(--c)}
+.turn .addressee{color:var(--muted);font-style:italic;font-size:14.5px}
+.turn .addressee .to-role{font-variant:small-caps;font-style:normal;letter-spacing:.05em}
+.turn .seq{color:var(--muted);font-size:12.5px}
+.turn .kind{color:var(--muted);font-size:13px;font-style:italic;
+  font-variant:small-caps;letter-spacing:.08em}
+.turn .words{color:color-mix(in srgb,var(--c) 16%,var(--ink))}
 .turn p{margin:2px 0 0;white-space:pre-wrap}
-.turn.clerk{color:var(--muted);font-style:italic}
+/* Clerk / day releases: neutral grey, dashed rule, quiet italic. */
+.turn.role-clerk{border-left-style:dashed}
+.turn.role-clerk .words{color:var(--muted);font-style:italic}
 .turn.verdict{border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);padding:16px 0}
 .controls{position:fixed;left:0;right:0;bottom:0;background:var(--paper);
   border-top:1px solid var(--line);padding:12px 18px calc(12px + env(safe-area-inset-bottom))}

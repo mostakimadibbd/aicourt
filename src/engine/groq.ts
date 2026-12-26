@@ -176,7 +176,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
         body: JSON.stringify({
           model,
           messages: req.messages,
-          max_tokens: 700,
+          max_tokens: 500,
         }),
       });
       const bodyText = await res.text(); // still under the timeout
@@ -195,7 +195,7 @@ export function createGroqModel(opts: GroqOptions): ModelFn {
       const text = Array.isArray(content)
         ? content.map((p) => p.text ?? "").join("")
         : (content ?? "");
-      const cleaned = cleanReply(text);
+      const cleaned = cleanReply(text, req.step.kind === "verdict" ? 300 : 180);
       if (!cleaned)
         throw new ModelError(
           `Groq model ${model} returned an empty reply. Retrying or ` +
