@@ -86,6 +86,22 @@ describe("export report secrecy", () => {
     expect(json).toContain('"addressee"');
     expect(html).toContain("@page");
     expect(html).toContain("counter(page)");
+    // Nice court-record PDF: cover, contents, days, verdict, appendix.
+    expect(html).toContain('class="cover"');
+    expect(html).toContain("Transcript of the trial");
+    expect(html).toContain('class="toc"');
+    expect(html).toContain('<h3 class="day">Day 1</h3>');
+    expect(html).toContain('class="verdict"');
+    expect(html).toContain('class="appendix"');
+    expect(html).toContain("string(casename)"); // case-name footer
+    expect(html).toContain("Noto Serif Bengali");
+    expect(html).toContain("orphans: 3");
+    expect(html).toContain("@media print");
+    expect(html).toContain(".noprint { display: none !important; }");
+    // No logs / notices / provider material in the PDF HTML.
+    for (const bad of ["OpenRouter", "Groq", "notice", "failed",
+      "sk-or", "gsk_", "api key", "API key"])
+      expect(html).not.toContain(bad);
     expect(JSON.parse(json).report.verdictLabel).toBe("Not guilty");
   });
 

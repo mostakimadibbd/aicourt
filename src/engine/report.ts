@@ -173,72 +173,218 @@ const paras = (s: string) =>
   s.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
 
 /**
- * Standalone HTML with a print stylesheet. PDF route: open it and
- * use Print → Save as PDF (phone and Mac). System fonts keep Bangla
- * and other non-Latin scripts correct; @page adds page numbers.
+ * Standalone HTML with a print stylesheet — this is the PDF route
+ * (Print -> Save as PDF, phone and Mac). Court-record design: cover
+ * page, contents, day headings, script layout, distinct verdict,
+ * appendix. System serif stack keeps Bangla and other non-Latin
+ * scripts correct. Contains only case, script and verdict material:
+ * no logs, notices, model names, errors or call counts ever enter
+ * the report object, so they cannot appear here.
  * Async + chunked so 500+ turns do not freeze the page.
  */
 export async function reportToHtml(r: TrialReport): Promise<string> {
+  const longDate = (() => {
+    const d = new Date(`${r.date}T00:00:00Z`);
+    return Number.isNaN(d.getTime()) ? r.date
+      : d.toLocaleDateString("en-GB",
+          { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  })();
+  const roleName = (role: string) =>
+    role.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const toc: [string, string][] = [
+    ["cast", "Cast"], ["record", "Public record"], ["exhibits", "Exhibits"],
+    ["transcript", "Transcript"],
+    ...(r.verdict ? [["verdict", "Verdict"] as [string, string]] : []),
+    ...(r.truth ? [["appendix", "Appendix — the truth and score sheet"] as [string, string]] : []),
+    ...(r.privateSection ? [["private", "Private material"] as [string, string]] : []),
+  ];
   const parts: string[] = [];
   parts.push(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Court — ${esc(r.caseName)}</title>
 <style>
-  @page { margin: 18mm 16mm; @bottom-center { content: "AI Court — page " counter(page) " of " counter(pages); font-size: 9pt; color: #555; } }
-  body { font-family: Georgia, "Times New Roman", "Noto Serif", "Noto Serif Bengali", serif;
-    color: #171512; background: #fbf8f1; max-width: 760px; margin: 0 auto; padding: 24px 18px 48px; line-height: 1.55; }
-  h1 { font-size: 26px; border-bottom: 2px solid #5b1a1a; padding-bottom: 8px; }
-  h2 { font-size: 19px; color: #5b1a1a; margin-top: 28px; break-after: avoid; page-break-after: avoid; }
-  h3 { font-size: 16px; margin-top: 22px; break-after: avoid; page-break-after: avoid; }
-  .turn { break-inside: avoid; page-break-inside: avoid; margin: 14px 0; }
-  .speaker { font-weight: bold; } .kind { color: #666; font-size: 12px; text-transform: capitalize; }
-  table { border-collapse: collapse; } td, th { border-bottom: 1px solid #ddd2c2; padding: 4px 10px 4px 0; text-align: left; }
-  .progress { font-weight: bold; color: #5b1a1a; }
-  @media print { body { background: #fff; padding: 0; } .noprint { display: none; } }
+  @page {
+    size: A4; margin: 20mm 17mm 19mm;
+    @bottom-left { content: string(casename); font-family: Georgia, "Noto Serif", serif;
+      font-size: 8.5pt; color: #6b6257; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages);
+      font-family: Georgia, "Noto Serif", serif; font-size: 8.5pt; color: #6b6257; }
+  }
+  :root { --ink: #1a1712; --muted: #6b6257; --accent: #5b1a1a; --rule: #d8cdb8; }
+  * { box-sizing: border-box; }
+  body { font-family: Georgia, "Times New Roman", "Noto Serif",
+      "Noto Serif Bengali", "Hind Siliguri", serif;
+    color: var(--ink); background: #f4efe4; margin: 0;
+    line-height: 1.62; font-size: 11.5pt; }
+  main { max-width: 760px; margin: 0 auto; background: #fdfaf3;
+    padding: 40px 44px 56px; box-shadow: 0 1px 14px rgba(60,45,20,.14); }
+  p { margin: 0 0 .72em; orphans: 3; widows: 3; }
+  a { color: inherit; text-decoration: none; }
+  .noprint { max-width: 760px; margin: 18px auto 0; padding: 10px 16px;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 10pt;
+    color: #4c4438; background: #efe7d6; border: 1px solid var(--rule);
+    border-radius: 6px; text-align: center; }
+  /* Cover */
+  .cover { text-align: center; padding: 72px 8px 40px; }
+  .cover .court { letter-spacing: .42em; text-transform: uppercase;
+    font-size: 10.5pt; color: var(--accent); margin-bottom: 26px; }
+  .cover h1 { string-set: casename content(); font-size: 34pt; line-height: 1.16;
+    font-weight: normal; margin: 0 0 18px; }
+  .cover .rule { width: 72px; border: 0; border-top: 2.5px solid var(--accent);
+    margin: 22px auto; }
+  .cover .sub { font-style: italic; color: var(--muted); font-size: 12.5pt; }
+  .cover .date { margin-top: 34px; letter-spacing: .14em; text-transform: uppercase;
+    font-size: 10pt; color: var(--muted); }
+  .cover .progress { margin-top: 16px; font-weight: bold; color: var(--accent); }
+  .cover-cast { margin: 44px auto 0; max-width: 520px; text-align: left; }
+  .cover-cast h2 { text-align: center; }
+  /* Contents + headings */
+  nav.toc { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+    padding: 16px 4px; margin: 8px 0 6px; }
+  nav.toc .toc-title { letter-spacing: .3em; text-transform: uppercase;
+    font-size: 9.5pt; color: var(--muted); margin-bottom: 8px; }
+  nav.toc ol { margin: 0; padding-left: 1.4em; }
+  nav.toc li { margin: 3px 0; }
+  h2 { font-size: 15pt; font-weight: normal; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--accent);
+    border-bottom: 1px solid var(--rule); padding-bottom: 5px;
+    margin: 38px 0 16px; break-after: avoid; page-break-after: avoid; }
+  h3.day { font-size: 13pt; font-weight: normal; text-align: center;
+    letter-spacing: .22em; text-transform: uppercase; margin: 34px 0 18px;
+    break-after: avoid; page-break-after: avoid; }
+  h3.day::before, h3.day::after { content: " — "; color: var(--rule); }
+  h3 { font-size: 12pt; margin: 24px 0 8px;
+    break-after: avoid; page-break-after: avoid; }
+  section { orphans: 3; widows: 3; }
+  /* Tables */
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 14px; }
+  th { font-variant: small-caps; letter-spacing: .05em; font-weight: bold;
+    border-bottom: 1.5px solid var(--accent); }
+  td, th { border-bottom: 1px solid var(--rule); padding: 5px 12px 5px 0;
+    text-align: left; vertical-align: top; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  .file { font-family: ui-monospace, Menlo, monospace; font-size: 9pt;
+    color: var(--muted); }
+  /* Script */
+  .turn { display: grid; grid-template-columns: 168px 1fr; gap: 4px 20px;
+    margin: 0 0 15px; }
+  .turn .who { text-align: right; break-after: avoid; page-break-after: avoid; }
+  .speaker { font-variant: small-caps; letter-spacing: .04em; font-weight: bold;
+    font-size: 10.5pt; }
+  .addressee { display: block; font-style: italic; color: var(--muted);
+    font-size: 9.5pt; }
+  .seq { display: block; color: var(--muted); font-size: 8.5pt; }
+  .kind { display: block; color: var(--muted); font-size: 8.5pt;
+    font-variant: small-caps; letter-spacing: .08em; }
+  .turn .words p:last-child { margin-bottom: 0; }
+  @media (max-width: 560px) {
+    main { padding: 26px 20px 40px; }
+    .cover { padding-top: 40px; } .cover h1 { font-size: 26pt; }
+    .turn { grid-template-columns: 1fr; gap: 2px; }
+    .turn .who { text-align: left; }
+    .seq, .kind { display: inline; margin-left: 8px; }
+    .addressee { display: inline; margin-left: 6px; }
+  }
+  /* Verdict + appendix */
+  .verdict { border-top: 3px double var(--accent);
+    border-bottom: 3px double var(--accent); padding: 26px 10px 18px;
+    margin-top: 44px; text-align: center;
+    break-inside: avoid; page-break-inside: avoid; }
+  .verdict h2 { border: 0; margin: 0 0 10px; padding: 0; }
+  .verdict .label { font-size: 24pt; line-height: 1.2; margin: 6px 0; }
+  .verdict .confidence { font-style: italic; color: var(--muted); }
+  .verdict .words { text-align: left; margin-top: 16px; }
+  .appendix { break-before: page; page-break-before: always; }
+  .score { list-style: none; padding: 0; }
+  .score li { margin: 6px 0; }
+  .endmark { text-align: center; color: var(--accent); margin-top: 44px;
+    letter-spacing: .5em; }
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    main { box-shadow: none; max-width: none; padding: 0; }
+    .noprint { display: none !important; }
+    .cover { padding-top: 96px; break-after: page; page-break-after: always; }
+    a { color: inherit; }
+  }
 </style></head><body>
 <p class="noprint">To save as PDF: use your browser's Print, then “Save as PDF”.</p>
-<h1>AI Court — ${esc(r.caseName)}</h1>
-${r.inProgress ? `<p class="progress">Trial in progress — no verdict yet.</p>` : ""}
-<p>Date: ${esc(r.date)}</p>
-<h2>Cast</h2><table>${r.cast.map((c) =>
-  `<tr><td>${esc(c.label)}</td><td>${esc(c.role)}</td><td>${esc(c.file ?? "no file")}</td></tr>`).join("")}</table>
-<h2>Public record</h2>${paras(r.publicRecord)}
-<h2>Exhibits</h2>${r.exhibits.length
-  ? `<table><tr><th>ID</th><th>First mentioned by</th><th>Day</th></tr>${r.exhibits.map((e) =>
-    `<tr><td>${esc(e.id)}</td><td>${esc(e.firstMentionedBy)}</td><td>${e.day}</td></tr>`).join("")}</table>`
-  : "<p>None mentioned yet.</p>"}
-<h2>Transcript</h2>`);
+<main>
+<header class="cover">
+  <div class="court">AI Court</div>
+  <h1>${esc(r.caseName)}</h1>
+  <hr class="rule">
+  <p class="sub">Transcript of the trial</p>
+  ${r.inProgress ? `<p class="progress">Trial in progress — no verdict yet.</p>` : ""}
+  <p class="date">${esc(longDate)}</p>
+  <div class="cover-cast">
+    <h2 id="cast">Cast</h2>
+    <table><thead><tr><th>Person</th><th>Role</th></tr></thead><tbody>${
+      r.cast.map((c) =>
+        `<tr><td>${esc(c.label)}</td><td>${esc(roleName(c.role))}</td></tr>`).join("")}
+    </tbody></table>
+  </div>
+</header>
+<nav class="toc"><div class="toc-title">Contents</div><ol>${
+  toc.map(([id, label]) => `<li><a href="#${id}">${esc(label)}</a></li>`).join("")}
+</ol></nav>
+<section id="record"><h2>Public record</h2>${paras(r.publicRecord)}</section>
+<section id="exhibits"><h2>Exhibits</h2>${r.exhibits.length
+  ? `<table><thead><tr><th>Exhibit</th><th>First mentioned by</th><th>Day</th></tr></thead>
+     <tbody>${r.exhibits.map((e) =>
+       `<tr><td>${esc(e.id)}</td><td>${esc(e.firstMentionedBy)}</td><td>${e.day}</td></tr>`).join("")}
+     </tbody></table>`
+  : "<p>None mentioned yet.</p>"}</section>
+<section id="transcript"><h2>Transcript</h2>`);
   let n = 0;
   for (const d of r.transcriptByDay) {
-    parts.push(`<h3>Day ${d.day}</h3>`);
+    parts.push(`<h3 class="day">Day ${d.day}</h3>`);
     for (const t of d.turns) {
-      parts.push(`<div class="turn"><span class="speaker">[${t.seq}] ${esc(speakerLine(t))}</span>
-        <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>${paras(t.text)}</div>`);
+      parts.push(`<div class="turn"><div class="who">
+        <span class="speaker">${esc(t.speaker)}</span>${
+        t.addressee && t.addressee !== t.speaker
+          ? `<span class="addressee">→ ${esc(t.addressee)}</span>` : ""}
+        <span class="seq">No. ${t.seq}</span>
+        <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span></div>
+        <div class="words">${paras(t.text)}</div></div>`);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
   }
+  parts.push(`</section>`);
   if (r.verdict)
-    parts.push(`<h2>Verdict</h2><p><b>${esc(r.verdictLabel ?? "")}</b>${
-      r.confidence ? ` — confidence ${esc(r.confidence)}/100` : ""}</p>${paras(r.verdict)}`);
-  if (r.truth)
-    parts.push(`<h2>The truth (revealed after the verdict)</h2>${
-      r.truth.map((f) => `<h3>${esc(f.filename)}</h3>${paras(f.text)}`).join("")}`);
-  if (r.scoreSheet) {
-    const marked = r.scoreSheet.filter((x) => x.marked).length;
-    parts.push(`<h2>Score sheet (${marked} of ${r.scoreSheet.length})</h2><ul>${
-      r.scoreSheet.map((x) => `<li>${x.marked ? "☑" : "☐"} ${esc(x.point)}</li>`).join("")}</ul>`);
+    parts.push(`<section class="verdict" id="verdict"><h2>Verdict</h2>
+      <p class="label">${esc(r.verdictLabel ?? "")}</p>${
+      r.confidence ? `<p class="confidence">Confidence ${esc(r.confidence)} of 100</p>` : ""}
+      <div class="words">${paras(r.verdict)}</div></section>`);
+  if (r.truth || r.scoreSheet) {
+    parts.push(`<section class="appendix" id="appendix">
+      <h2>Appendix — the truth and score sheet</h2>`);
+    if (r.truth)
+      parts.push(`<h3>The truth (revealed after the verdict)</h3>${
+        r.truth.map((f) => `<h3>${esc(f.filename)}</h3>${paras(f.text)}`).join("")}`);
+    if (r.scoreSheet) {
+      const marked = r.scoreSheet.filter((x) => x.marked).length;
+      parts.push(`<h3>Score sheet (${marked} of ${r.scoreSheet.length})</h3>
+        <ul class="score">${
+        r.scoreSheet.map((x) => `<li>${x.marked ? "☑" : "☐"} ${esc(x.point)}</li>`).join("")}
+        </ul>`);
+    }
+    parts.push(`</section>`);
   }
   if (r.privateSection) {
-    parts.push(`<h2>Private material (included at your request)</h2>
+    parts.push(`<section class="appendix" id="private">
+      <h2>Private material (included at your request)</h2>
       <h3>Defense–Accused private consultation</h3>${
       r.privateSection.chat.map((m) =>
-        `<div class="turn"><span class="speaker">${esc(m.label)}</span>${paras(m.text)}</div>`).join("")}
+        `<div class="turn"><div class="who"><span class="speaker">${esc(m.label)}</span></div>
+         <div class="words">${paras(m.text)}</div></div>`).join("")}
       <h3>Private files</h3>${
       r.privateSection.files.map((f) =>
-        `<h3>${esc(f.label)}${f.filename ? ` (${esc(f.filename)})` : ""}</h3>${paras(f.text)}`).join("")}`);
+        `<h3>${esc(f.label)}${f.filename ? ` <span class="file">(${esc(f.filename)})</span>` : ""}</h3>${paras(f.text)}`).join("")}
+      </section>`);
   }
-  parts.push(`</body></html>`);
+  parts.push(`<p class="endmark">❦</p></main></body></html>`);
   return parts.join("\n");
 }
 
