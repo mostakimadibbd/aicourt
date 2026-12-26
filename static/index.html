@@ -233,6 +233,32 @@ border:1px solid var(--line);box-shadow:0 12px 32px rgba(11,42,91,.12)}
  main{padding-bottom:110px}
  .pagebtn{min-width:0;font-size:13px;padding:10px 4px}
 }
+
+/* minimal modern enriched */
+main{max-width:980px}
+header.hero{padding:44px 16px 4px}
+header.hero p{font-size:17px;max-width:560px}
+.card{padding:26px;border:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.step{font-size:15px;text-transform:uppercase;letter-spacing:.08em}
+.step b{text-transform:none}
+.muted{line-height:1.55}
+.drop{padding:42px 18px;border-style:solid;border-color:color-mix(in srgb,var(--blue) 25%,var(--line))}
+.drop .big{font-size:52px;filter:drop-shadow(0 10px 18px rgba(0,82,255,.25))}
+button{min-height:50px;font-size:15.5px}
+select,input[type=text],input[type=password]{min-height:50px;font-size:15.5px}
+.stats,.phases{opacity:.92}
+.stat{border:0;background:var(--sky)}
+.phase{font-size:11.5px;padding:5px 9px}
+.turn{max-width:min(82%,600px);font-size:15.5px;line-height:1.6}
+.court{margin:16px 0}
+.seat{width:112px}
+.roster{gap:12px}
+.person{border:0;background:linear-gradient(180deg,var(--card2),var(--sky))}
+.mode label{border-radius:18px;padding:16px}
+.controls{padding:12px;gap:10px}
+#trialTitle{font-size:20px;letter-spacing:-.02em}
+h4{letter-spacing:-.01em}
+@media(max-width:640px){.card{padding:18px}header.hero{padding-top:30px}.turn{max-width:92%}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -244,7 +270,7 @@ border:1px solid var(--line);box-shadow:0 12px 32px rgba(11,42,91,.12)}
 </div></div>
 <header class="hero">
   <h1>Order in the <span>AI Court</span> ⚖️</h1>
-  <p>AI models play every role in a fictional trial. Upload a case, press Start.</p>
+  <p>Upload a case. Watch the trial. Get the verdict.</p>
   <p class="small muted" id="healthLine"></p>
 </header>
 <nav class="pages" aria-label="Pages">
