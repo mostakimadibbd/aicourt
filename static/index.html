@@ -948,10 +948,14 @@ function parseCaseFiles(files){
     if(m){const nm=personName(text);agents.push({id:"witness_"+m[2],role:"witness",
       label:"Witness "+m[2].replace(/_/g," ")+(nm?` (${nm})`:""),filename:name,private_text:text});
       mapping.push({filename:name,goes_to:"Witness"});continue;}
-    throw new Error("Unknown file: "+name+". Allowed: prosecutor, defense, accused, police, complainant_*, victim_*, witness_*, day_releases, TRUTH_*, 00_README.");
+    throw new Error("Unknown file: "+name+(name.toLowerCase().startsWith("judge")?" — the Judge gets no private file.":"")+". Allowed: prosecutor, defense, accused, police, complainant_*, victim_*, witness_*, day_releases, TRUTH_*, 00_README.");
   }
-  for(const role of["prosecutor","defense","accused","police"])
-    if(!agents.some(a=>a.role===role))throw new Error("Missing required file for: "+role);
+  for(const role of["prosecutor","defense","accused","police"]){
+    const _n=agents.filter(a=>a.role===role).length;
+    if(!_n)throw new Error("Missing required file for: "+role);
+    if(_n>1)throw new Error("Duplicate "+role+" files — keep only one.");}
+  for(const a of agents)if(a.role!=="judge"&&!(a.private_text||"").trim())
+    throw new Error("Empty file: "+a.filename+" — write the private facts.");
   if(!agents.some(a=>a.role==="complainant"))throw new Error("Missing complainant_*.txt / victim_*.txt");
   if(!agents.some(a=>a.role==="witness"))throw new Error("Missing witness_*.txt");
   if(!readme||!dayText||!truth.length)throw new Error("Missing 00_README.txt, day_releases.txt or TRUTH_*.txt");
