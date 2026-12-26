@@ -259,6 +259,58 @@ select,input[type=text],input[type=password]{min-height:50px;font-size:15.5px}
 #trialTitle{font-size:20px;letter-spacing:-.02em}
 h4{letter-spacing:-.01em}
 @media(max-width:640px){.card{padding:18px}header.hero{padding-top:30px}.turn{max-width:92%}}
+
+/* ===== FULL REDESIGN ===== */
+:root{--blue:#2563eb;--teal:#0d9488;--gold:#d4a017;--r:26px}
+body{font-family:Inter,"SF Pro Display",system-ui,-apple-system,"Segoe UI",sans-serif;
+background:radial-gradient(1100px 520px at 8% -10%,rgba(37,99,235,.30),transparent 60%),
+radial-gradient(900px 500px at 96% -6%,rgba(13,148,136,.28),transparent 55%),
+radial-gradient(800px 560px at 50% 115%,rgba(212,160,23,.16),transparent 60%),
+linear-gradient(180deg,#dbeafe,#eef4ff 420px)}
+html[data-theme="dark"] body{background:radial-gradient(1100px 520px at 8% -10%,rgba(37,99,235,.35),transparent 60%),
+radial-gradient(900px 500px at 96% -6%,rgba(13,148,136,.30),transparent 55%),
+linear-gradient(180deg,#0a1428,#0a1220 420px)}
+.topbar{background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(18px) saturate(1.5)}
+.logo{font-size:22px}.logo span{background:linear-gradient(90deg,#2563eb,#0d9488);
+-webkit-background-clip:text;background-clip:text;color:transparent}
+header.hero{text-align:left;max-width:980px;padding:48px 18px 8px}
+header.hero h1{font-size:clamp(42px,8vw,68px);line-height:.98}
+header.hero p{margin:14px 0 0;font-size:18px}
+.pages{max-width:980px;border-radius:22px;padding:6px}
+.pagebtn{border-radius:16px;font-weight:800}
+main{max-width:980px;padding:16px 14px 130px}
+.card{border-radius:26px;padding:28px;background:color-mix(in srgb,var(--card) 92%,transparent);
+backdrop-filter:blur(10px);box-shadow:0 24px 60px rgba(11,42,91,.13),inset 0 1px 0 rgba(255,255,255,.6)}
+html[data-theme="dark"] .card{box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.step{font-size:13px;letter-spacing:.12em}
+.step b{width:32px;height:32px;font-size:15px;background:linear-gradient(135deg,#2563eb,#0d9488)}
+button{border-radius:16px;background:linear-gradient(135deg,#2563eb,#0d9488);
+box-shadow:0 10px 24px rgba(37,99,235,.30);font-weight:800}
+button.ghost{background:color-mix(in srgb,var(--sky) 85%,#fff);box-shadow:none}
+select,input[type=text],input[type=password]{border-radius:16px;background:color-mix(in srgb,var(--card2) 88%,#fff)}
+.drop{border-radius:24px;padding:46px 20px;background:linear-gradient(155deg,#eff6ff,#ecfdf5)}
+html[data-theme="dark"] .drop{background:linear-gradient(155deg,#12233d,#0c2b28)}
+.court{border-radius:24px;padding-bottom:6px}
+.court-top{font-size:14px;letter-spacing:.35em}
+.seat{border-radius:18px;padding:12px 8px}
+.seat .avatar{width:50px;height:50px;font-size:25px}
+.turn{border-radius:22px;padding:14px 17px;box-shadow:0 8px 22px rgba(11,42,91,.08)}
+.turn .who{font-size:11px;letter-spacing:.1em}
+.judge{background:linear-gradient(135deg,#0b1e3f,#1d4ed8)}
+.prosecutor{background:linear-gradient(135deg,#fff1f2,#ffe4e6)}
+.defense,.accused{background:linear-gradient(135deg,#eff6ff,#dbeafe)}
+.witness,.complainant,.police{background:linear-gradient(135deg,#ecfdf5,#d1fae5)}
+html[data-theme="dark"] .prosecutor{background:linear-gradient(135deg,#3f1d22,#4a211d)}
+html[data-theme="dark"] .defense,html[data-theme="dark"] .accused{background:linear-gradient(135deg,#16263f,#1b3157)}
+html[data-theme="dark"] .witness,html[data-theme="dark"] .complainant,html[data-theme="dark"] .police{background:linear-gradient(135deg,#12351f,#173d27)}
+.daylabel span{background:linear-gradient(135deg,#0b1e3f,#2563eb);color:#fff;padding:8px 20px}
+.controls{border-radius:20px;padding:12px;background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(14px)}
+.person{border-radius:20px;padding:16px}
+.avatar{width:58px;height:58px;font-size:28px}
+.mode label{border-radius:20px}
+.pill{font-weight:800}
+@media(max-width:640px){header.hero{padding:32px 16px 4px}.card{padding:20px;border-radius:22px}
+.pages{border-radius:20px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
