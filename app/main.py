@@ -79,15 +79,13 @@ def health():
 
 @app.post("/api/debug/model")
 def debug_model(x_access_code: str = Header(default="")):
-    """Owner-only: what does openrouter/free actually return? (no text shown)"""
+    """Owner-only diagnostic: lengths only, no reply text."""
     if not is_owner(x_access_code):
         raise HTTPException(403, "Owner only.")
-    import httpx
-    key = os.environ.get("OPENROUTER_API_KEY", "")
+    import httpx, io, zipfile
     from .case_zip import load_case_zip
     from .sample_case import SAMPLE_FILES
     from . import model_client as mc
-    import io, zipfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         for name, text in SAMPLE_FILES.items():
@@ -95,20 +93,24 @@ def debug_model(x_access_code: str = Header(default="")):
     case = load_case_zip(buf.getvalue(), "sample.zip")
     judge = next(a for a in case.agents if a.role == "judge")
     messages = mc.build_messages(judge, case.public_record, [], "Read the charge.")
-    resp = httpx.post("https://openrouter.ai/api/v1/chat/completions",
-                      headers={"Authorization": f"Bearer {key}"},
-                      json={"model": "openrouter/free", "messages": messages,
-                            "max_tokens": 900, "reasoning": {"effort": "low"},
-                            "provider": {"data_collection": "deny"}}, timeout=25)
+    try:
+        resp = httpx.post("https://openrouter.ai/api/v1/chat/completions",
+                          headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY','')}"},
+                          json={"model": "openrouter/free", "messages": messages,
+                                "max_tokens": 900, "reasoning": {"effort": "low"},
+                                "provider": {"data_collection": "deny"}}, timeout=25)
+    except Exception as exc:
+        return {"error_type": type(exc).__name__}
     data = resp.json()
     choice = (data.get("choices") or [{}])[0]
     message = choice.get("message") or {}
+    content = message.get("content") or ""
     return {"status": resp.status_code, "model": data.get("model"),
             "finish_reason": choice.get("finish_reason"),
-            "message_keys": sorted(message.keys()),
-            "content_len": len(message.get("content") or ""),
+            "content_len": len(content),
+            "cleaned_len": len(mc._clean_reply(content)),
             "reasoning_len": len(str(message.get("reasoning") or "")),
-            "error": data.get("error")}
+            "usage": data.get("usage"), "error": data.get("error")}
 
 
 @app.get("/api/models")
