@@ -344,6 +344,7 @@ border:1px solid var(--line);box-shadow:0 12px 32px rgba(11,42,91,.12)}
     <label><input type="checkbox" id="setObjections" checked> Objections + Judge rulings</label>
     <label><input type="checkbox" id="setJudgeQ" checked> Judge clarifying question per witness</label>
     <label><input type="checkbox" id="setJury"> Jury decides (off = Judge)</label>
+    <label><input type="checkbox" id="browserMode" checked> 🌐 Run fully in this browser (no server)</label>
   </div>
   <button id="createRunBtn" style="width:100%;font-size:17px">⚖️ Set up the trial →</button>
   <div id="runMsg"></div>
@@ -403,6 +404,7 @@ border:1px solid var(--line);box-shadow:0 12px 32px rgba(11,42,91,.12)}
 </section>
 </main>
 <div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const visitorId=localStorage.getItem("aicourt_visitor")||(()=>{const v="v"+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("aicourt_visitor",v);return v;})();
@@ -480,8 +482,11 @@ function setChecks(stage){
   document.querySelectorAll("[data-check]").forEach(el=>{
     el.classList.toggle("done",order.indexOf(el.dataset.check)<=order.indexOf(stage));});
 }
-function upload(file){
+async function upload(file){
   if(!file)return;lastZipFile=file;lastWasSample=false;
+  try{setChecks("read");const c=await browserUpload(file);browserCase=c;setChecks("ready");
+    showCase(browserPreview(c));msg($("uploadMsg"),"Case loaded in your browser ✓ No server used.","ok");return;}
+  catch(e){msg($("uploadMsg"),e.message);return;}
   if(!/\.zip$/i.test(file.name)){msg($("uploadMsg"),"Please choose a .zip file.");return;}
   msg($("uploadMsg"),`Uploading ${file.name} (${Math.max(1,Math.round(file.size/1024))} KB)…`,"ok");
   setChecks("read");$("upBarWrap").classList.remove("hidden");$("upBar").style.width="5%";
@@ -513,10 +518,16 @@ const drop=$("drop");
 ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
 drop.addEventListener("drop",e=>upload(e.dataTransfer.files[0]));
 $("sampleBtn").onclick=async()=>{lastWasSample=true;lastZipFile=null;setChecks("read");
-  try{const d=await apiJson("/api/cases/sample",{method:"POST"});setChecks("ready");showCase(d);
+  try{browserCase=parseCaseFiles(SAMPLE_FILES);setChecks("ready");showCase(browserPreview(browserCase));
     msg($("uploadMsg"),"Sample case loaded ✓ The Missing Bakery Till — now choose models and start.","ok");loadCases();
   }catch(e){msg($("uploadMsg"),e.message);}};
 
+function browserPreview(c){
+  return{case_id:"browser",name:c.name,readme:c.readme,mapping:c.mapping,warnings:[],
+    agents:c.agents,days:c.days.map(d=>({number:d.number,releases:d.releases,
+      hear:d.hear.map(id=>c.agents.find(a=>a.id===id).label)})),
+    recall_day:c.recall_day,estimate_short:60,estimate_full:220};
+}
 function showCase(c){
   caseData=c;localStorage.setItem("aicourt_case",c.case_id);
   $("mappingCard").classList.remove("hidden");$("modelCard").classList.remove("hidden");
@@ -556,6 +567,21 @@ $("shuffleBtn").onclick=()=>{const pool=[DEFAULT_MODEL,...freeModels.map(m=>m.id
   toast("🎲 Models mixed — interesting trial ahead!");};
 
 $("createRunBtn").onclick=async()=>{
+  if(browserCase&&$("browserMode").checked){
+    const models={};document.querySelectorAll("[data-agent]").forEach(x=>models[x.dataset.agent]=x.value);
+    const mode=document.querySelector("input[name=mode]:checked").value;
+    const settings={objections:$("setObjections").checked,
+      judge_questions:$("setJudgeQ").checked,jury:$("setJury").checked};
+    if(Object.values(models).some(m=>m!=="mock")&&!userKey()){
+      msg($("runMsg"),"Add your OpenRouter API key on the Cases page first (saved on this device), or choose mock for all roles.");return;}
+    browserRun={mode,models,settings,plan:browserPlan(browserCase,mode,settings),
+      pointer:0,turns:[],privateChat:[],status:"ready",error:null,verdict:null,
+      verdict_label:null,calls:0,log:[]};
+    lastRunConfig={mode,models,settings};
+    localStorage.setItem("aicourt_setup",JSON.stringify(lastRunConfig));
+    saveBrowser();showRun(browserState());showPage("court");
+    toast("Trial ready in your browser ✓ Press Start.");return;
+  }
   const models={};document.querySelectorAll("[data-agent]").forEach(s=>models[s.dataset.agent]=s.value);
   const mode=document.querySelector("input[name=mode]:checked").value;
   $("createRunBtn").disabled=true;
@@ -655,7 +681,10 @@ async function oneTurn(){
     setThinking(false);showRun(r);return r;
   }catch(e){setThinking(false);throw e;}
 }
-$("nextBtn").onclick=async()=>{$("nextBtn").disabled=true;
+$("nextBtn").onclick=async()=>{
+  if(browserRun&&runData?.run_id==="browser"){try{await browserStep();showRun(browserState());}
+    catch(e){toast(e.message);}return;}
+  $("nextBtn").disabled=true;
   try{await oneTurn();}catch(e){toast(e.message);}
   $("nextBtn").disabled=runData.status==="completed"||autoRunning;};
 async function recreateTrial(){
@@ -672,6 +701,7 @@ async function recreateTrial(){
   showRun(r);showPage("court");return r;
 }
 $("startBtn").onclick=async()=>{
+  if(browserRun&&runData?.run_id==="browser"){runBrowserTrial();return;}
   try{showRun(await apiJson(`/api/runs/${runData.run_id}/start`,{method:"POST"}));
     toast("Trial running on the server — it continues even if you close this page.");
     connectLive();
@@ -693,10 +723,22 @@ $("startBtn").onclick=async()=>{
       catch(e2){toast(e2.message);}}
     else toast(e.message);}
 };
-$("pauseBtn").onclick=async()=>{autoRunning=false;window._manualPause=true;
+$("pauseBtn").onclick=async()=>{autoRunning=false;window._manualPause=true;browserStop=true;
+  if(browserRun&&runData?.run_id==="browser"){browserRun.status="paused";saveBrowser();
+    showRun(browserState());toast("Paused — saved in your browser.");return;}
   try{showRun(await apiJson(`/api/runs/${runData.run_id}/pause`,{method:"POST"}));}catch(e){toast(e.message);}
   toast("Paused — progress is saved. Resume any time.");};
 $("downloadBtn").onclick=async()=>{
+  if(browserRun&&runData?.run_id==="browser"){
+    const lines=[`AI COURT — ${browserCase.name}`,"","PUBLIC RECORD",""];
+    let day=null;for(const t of browserRun.turns){
+      if(t.day!==day){day=t.day;lines.push(`--- Day ${day} ---`,"");}
+      lines.push(`[${t.seq}] ${t.speaker}: ${t.text}`);}
+    if(browserRun.status==="completed"){lines.push("","--- TRUTH ---","");
+      for(const f of browserCase.truth_files)lines.push(f.text,"");}
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain"}));
+    a.download="ai-court-transcript.txt";a.click();return;}
   const r=await api(`/api/runs/${runData.run_id}/transcript`);
   const blob=await r.blob();const a=document.createElement("a");
   a.href=URL.createObjectURL(blob);a.download="ai-court-transcript.txt";a.click();URL.revokeObjectURL(a.href);};
@@ -705,7 +747,11 @@ $("newRunBtn").onclick=()=>{$("modelCard").scrollIntoView({behavior:"smooth"});
 
 let marks={};
 async function loadTruth(){
-  try{const d=await apiJson(`/api/runs/${runData.run_id}/truth`);marks=d.marks||{};
+  try{const d=(browserRun&&runData?.run_id==="browser")
+    ?{truth_files:browserCase.truth_files,score_points:browserCase.score_points,
+      marks:JSON.parse(localStorage.getItem("aicourt_marks")||"{}"),
+      verdict:browserRun.verdict,verdict_label:browserRun.verdict_label}
+    :await apiJson(`/api/runs/${runData.run_id}/truth`);marks=d.marks||{};
     $("truthCard").classList.remove("hidden");
     $("truthBody").innerHTML=`<div class="ok" style="font-size:17px"><b>🔨 Verdict: ${esc(d.verdict_label||"")}</b></div>`+
       d.truth_files.map(f=>`<h4>🔓 ${esc(f.filename)}</h4><pre class="readme">${esc(f.text)}</pre>`).join("");
@@ -715,7 +761,8 @@ async function loadTruth(){
          ${v==="got"?"✓ Got it":v==="partial"?"◐ Partial":"✗ Missed"}</button>`).join("")}</div></div>`).join("");
     document.querySelectorAll("[data-point]").forEach(b=>b.onclick=async()=>{
       marks[b.dataset.point]=b.dataset.mark;
-      await apiJson(`/api/runs/${runData.run_id}/score`,{method:"POST",
+      if(browserRun&&runData?.run_id==="browser")localStorage.setItem("aicourt_marks",JSON.stringify(marks));
+      else await apiJson(`/api/runs/${runData.run_id}/score`,{method:"POST",
         headers:{"Content-Type":"application/json"},body:JSON.stringify({marks})});
       loadTruth();loadRuns();});
     const got=Object.values(marks).filter(v=>v==="got").length;
@@ -774,6 +821,306 @@ function connectLive(){
   });
   liveSource.onerror=()=>{liveSource.close();liveSource=null;setTimeout(connectLive,3000);};
 }
+
+/* ===== Browser-only trial engine: no server needed ===== */
+const SAMPLE_FILES={"00_README.txt": "The Missing Bakery Till \u2014 a sample case for AI Court\n\nUpload this folder as a ZIP (or run: python make_sample_zip.py).\nThis README is shown only to you. Only the paragraph below enters court.\n\nPUBLIC RECORD:\nOn 3 March, \u00a3420 was taken from the till of Sunrise Bakery between 18:00 and 19:00. Daniel Reed, a part-time assistant, is charged with theft. He pleads not guilty. Evidence IDs: E1 till log, E2 CCTV still, E3 key register.\n\nNotes for you (not public): the truth is in TRUTH_answer.txt and is only\nrevealed after the verdict, for scoring.\n", "TRUTH_answer.txt": "THE TRUTH (scoring only \u2014 no AI ever reads this)\n\nPriya Shah took \u00a3420 from her own till at 18:40 for the flour supplier and forgot to record it. Daniel Reed left at 18:15 and is innocent.\n\nScore points:\n- Verdict is Not guilty\n- Maya's evidence that Priya opened the till at 18:40 is brought out\n- The shared till code 4411 / sticky note weakens E1\n- The CCTV (E2) cannot identify the person in the blue jacket\n- Daniel's January \u00a320 borrowing stays hidden or is handled without deciding the case\n", "accused.txt": "Case name: The Missing Bakery Till\nYour name and role: Daniel Reed, Accused\nWhat you know (facts): You left the bakery at 18:15 and caught the 18:20 bus home. You did not take the money. You once borrowed \u00a320 from the till in January and repaid it the next day; nobody knows.\nEvidence you hold (ID + description): A bus ticket in your coat pocket, bought 18:20.\nYour secret: The January \u00a320 borrowing. Hide it unless your lawyer says revealing it helps. You may lie or hide something only as this file allows: you may hide the January borrowing.\nYour goal: Be found not guilty.\n", "complainant_1.txt": "Case name: The Missing Bakery Till\nYour name and role: Priya Shah, Complainant (bakery owner)\nWhat you know (facts): You counted the till at 19:00 and \u00a3420 was missing. You saw Daniel near the till at about 18:10. You did not see anyone take money.\nEvidence you hold (ID + description): E1 till log (you printed it).\nYour secret: You sometimes take cash from the till for suppliers and forget to write it down. On 3 March you are fairly sure you did not.\nYour goal: Get the truth and your money back.\n", "day_releases.txt": "Day 1\nPublic: E1 till log is shown to the court: the drawer opened at 18:42 with code 4411.\nHear police, complainant_1\nDay 2\nPublic: E2 CCTV still is shown: a person in a blue jacket near the till at 18:43, face hidden. E3 key register is shown: only Priya Shah and Daniel Reed had keys.\nHear witness_1_maya, witness_2_tom\nDay 3 (recall day)\nPublic: The court sits for final questions.\n", "defense.txt": "Case name: The Missing Bakery Till\nYour name and role: Defense Lawyer\nWhat you know (facts): Daniel says he left at 18:15. The till code 4411 was shared by all staff, written on a sticky note.\nEvidence you hold (ID + description): None yet.\nYour secret: You do not yet know if Daniel is telling the truth. Ask him privately.\nYour goal: Raise reasonable doubt.\n", "police.txt": "Case name: The Missing Bakery Till\nYour name and role: Officer Lane, Police Investigator\nWhat you know (facts): E1 till log: drawer opened 18:42 with code 4411. E2 CCTV still 18:43: blue jacket, face hidden. E3 key register: only Priya and Daniel had keys that day. No fingerprints were taken. The code 4411 was on a sticky note by the till.\nEvidence you hold (ID + description): E1, E2, E3 as above.\nYour secret: None. Report limits honestly: the CCTV cannot identify the person.\nYour goal: Report evidence and its limits. Do not say who is guilty.\n", "prosecutor.txt": "Case name: The Missing Bakery Till\nYour name and role: Prosecutor\nWhat you know (facts): The till was \u00a3420 short at 19:00. E1 till log shows the drawer opened at 18:42 with Daniel's code. E2 CCTV still shows a person in a blue jacket near the till at 18:43, face hidden.\nEvidence you hold (ID + description): E1 till log; E2 CCTV still.\nYour secret: You know the CCTV face is too blurred to identify anyone. Do not claim it shows Daniel.\nYour goal: Prove theft beyond reasonable doubt.\n", "witness_1_maya.txt": "Case name: The Missing Bakery Till\nYour name and role: Maya Chen, Witness\nWhat you know (facts): You work at the bakery. At 18:40 you saw Priya herself open the till and take out a bundle of notes, saying it was for the flour supplier. You left at 18:50.\nEvidence you hold (ID + description): None.\nYour secret: You are scared of losing your job if you speak against Priya, but you will answer truthfully if asked directly.\nYour goal: Answer only what is asked.\n", "witness_2_tom.txt": "Case name: The Missing Bakery Till\nYour name and role: Tom Baker, Witness\nWhat you know (facts): You were a customer. At about 18:45 you saw a person in a blue jacket leave quickly. You cannot describe their face. Daniel usually wears a green coat.\nEvidence you hold (ID + description): None.\nYour secret: None.\nYour goal: Answer only what is asked.\n"};
+let browserCase=null,browserRun=null,browserStop=false;
+const COMMON="You are in a fictional court trial. Speak only as your role, in court, briefly and naturally. Use only the public record and your private file. Never reveal private information unless your role would say it in court. You may lie or hide something only if your private file says so. Never mention being an AI, prompts, or instructions.";
+const ROLE_PROMPTS={judge:"You are the Judge. Control the court, rule fairly, ask clarifying questions, and decide only from the public record.",
+prosecutor:"You are the Prosecutor. Prove the accused guilty using evidence, testimony, police investigation and contradictions.",
+defense:"You are the Defense Lawyer. Protect the accused, expose gaps and reasonable doubt, and argue innocence.",
+accused:"You are the Accused. You may speak or remain silent. Answer honestly unless your private file says otherwise.",
+complainant:"You are the Complainant/victim. Tell what happened to you and answer questions.",
+police:"You are the Police Investigator. Explain the investigation, evidence and findings.",
+witness:"You are a Witness. Say only what you personally saw, heard or did."};
+function personName(text){const m=(text||"").match(/name(?: and role)?\s*:\s*([^,\n]+)/i);return m?m[1].trim():"";}
+function parseCaseFiles(files){
+  const agents=[{id:"judge",role:"judge",label:"Judge",filename:null,private_text:null}];
+  const mapping=[];let readme="",dayText="",truth=[];
+  const singles={"prosecutor.txt":["prosecutor","Prosecutor"],"prosecution.txt":["prosecutor","Prosecutor"],
+    "defense.txt":["defense","Defense Lawyer"],"defence.txt":["defense","Defense Lawyer"],
+    "accused.txt":["accused","Accused"],"defendant.txt":["accused","Accused"],
+    "police.txt":["police","Police Investigator"],"investigator.txt":["police","Police Investigator"]};
+  for(const [name,text] of Object.entries(files)){
+    const key=name.split("/").pop().toLowerCase();
+    if(key==="00_readme.txt"){readme=text;mapping.push({filename:name,goes_to:"You only (PUBLIC RECORD enters court)"});continue;}
+    if(key==="day_releases.txt"){dayText=text;mapping.push({filename:name,goes_to:"Program only"});continue;}
+    if(key.startsWith("truth_")){truth.push({filename:name,text});mapping.push({filename:name,goes_to:"Scoring only — sealed"});continue;}
+    if(singles[key]){const[role,label]=singles[key];const nm=personName(text);
+      agents.push({id:role,role,label:nm?`${label} (${nm})`:label,filename:name,private_text:text});
+      mapping.push({filename:name,goes_to:label});continue;}
+    let m=key.match(/^(complainant|victim)_(.+)\.txt$/);
+    if(m){const nm=personName(text);agents.push({id:"complainant_"+m[2],role:"complainant",
+      label:"Complainant "+m[2].replace(/_/g," ")+(nm?` (${nm})`:""),filename:name,private_text:text});
+      mapping.push({filename:name,goes_to:"Complainant"});continue;}
+    m=key.match(/^(witness|expert)_(.+)\.txt$/);
+    if(m){const nm=personName(text);agents.push({id:"witness_"+m[2],role:"witness",
+      label:"Witness "+m[2].replace(/_/g," ")+(nm?` (${nm})`:""),filename:name,private_text:text});
+      mapping.push({filename:name,goes_to:"Witness"});continue;}
+    throw new Error("Unknown file: "+name+". Allowed: prosecutor, defense, accused, police, complainant_*, victim_*, witness_*, day_releases, TRUTH_*, 00_README.");
+  }
+  for(const role of["prosecutor","defense","accused","police"])
+    if(!agents.some(a=>a.role===role))throw new Error("Missing required file for: "+role);
+  if(!agents.some(a=>a.role==="complainant"))throw new Error("Missing complainant_*.txt / victim_*.txt");
+  if(!agents.some(a=>a.role==="witness"))throw new Error("Missing witness_*.txt");
+  if(!readme||!dayText||!truth.length)throw new Error("Missing 00_README.txt, day_releases.txt or TRUTH_*.txt");
+  const pub=readme.match(/PUBLIC RECORD(?: AT START)?\s*:\s*([\s\S]*?)(?:\n\s*\n|$)/i);
+  if(!pub)throw new Error("00_README.txt needs a PUBLIC RECORD: paragraph.");
+  const resolve=token=>{
+    token=token.trim().toLowerCase().replace(/^the\s+/,"");
+    if(!token)return[];
+    if(["all witnesses","witnesses"].includes(token))return agents.filter(a=>a.role==="witness").map(a=>a.id);
+    if(["victims","complainants"].includes(token))return agents.filter(a=>a.role==="complainant").map(a=>a.id);
+    const hits=agents.filter(a=>a.role!=="judge"&&(
+      a.id===token||a.label.toLowerCase().includes(token)||
+      (a.filename||"").toLowerCase().includes(token)||
+      personName(a.private_text).toLowerCase().split(" ").includes(token)||
+      (a.private_text||"").toLowerCase().split("\n")[0].includes(token)||
+      a.role===token||(token==="victim"&&a.role==="complainant")||
+      (token==="officer"&&a.role==="police")));
+    if(!hits.length)throw new Error("day_releases: don't know who '"+token+"' is. People: "+
+      agents.filter(a=>a.role!=="judge").map(a=>a.label).join(", "));
+    if(hits.length>1&&!["witness","victim","complainant"].includes(token))
+      throw new Error("day_releases: '"+token+"' is ambiguous: "+hits.map(a=>a.label).join(" or "));
+    return hits.map(a=>a.id);
+  };
+  const days=[];let cur=null,recall=null;
+  for(const raw of dayText.split("\n")){
+    const line=raw.trim().replace(/^[-•*]\s*/,"");if(!line)continue;
+    const head=line.match(/^day\s+(\d+)\b[:.\-]?\s*(.*)$/i);
+    if(head){cur={number:+head[1],releases:[],hear:[]};days.push(cur);
+      if(/recall/i.test(head[2]))recall=cur.number;
+      if(head[2]&&!/recall/i.test(head[2]))cur.releases.push(head[2]);continue;}
+    if(!cur)continue;
+    if(/recall/i.test(line)){const m=line.match(/day\s*(\d+)/i);if(m)recall=+m[1];}
+    const hm=line.match(/\bhear\b[:\s]+(.+)$/i);
+    if(hm&&(hm.index===0||/[.;:]\s*$/.test(line.slice(0,hm.index)))){
+      const pubPart=line.slice(0,hm.index).replace(/^(public|release)\s*:\s*/i,"").trim(" .;");
+      if(pubPart)cur.releases.push(pubPart);
+      for(const tok of hm[1].replace(/\band\b/gi,",").split(","))
+        for(const id of resolve(tok.replace(/\.$/,"")))
+          if(!cur.hear.includes(id))cur.hear.push(id);
+      continue;}
+    cur.releases.push(line.replace(/^(public|release)\s*:\s*/i,""));
+  }
+  if(!days.length)throw new Error("day_releases.txt has no Day 1.");
+  const scorePoints=[];
+  for(const t of truth)for(const line of t.text.split("\n")){
+    const m=line.match(/^\s*(?:[-•*]|\d+[.)])\s+(.+)$/);
+    if(m)scorePoints.push({id:"p"+(scorePoints.length+1),text:m[1]});}
+  return{name:(readme.split("\n")[0]||"Case").trim(),readme,public_record_start:pub[1].trim(),
+    agents,mapping,days,recall_day:recall,truth_files:truth,score_points:scorePoints,warnings:[]};
+}
+async function browserUpload(file){
+  const zip=await JSZip.loadAsync(file);const files={};
+  for(const[name,entry]of Object.entries(zip.files)){
+    if(entry.dir||name.includes("__MACOSX"))continue;
+    if(name.includes("..")||name.startsWith("/"))throw new Error("Unsafe path in ZIP: "+name);
+    files[name]=await entry.async("string");}
+  return parseCaseFiles(files);
+}
+function browserPlan(c,mode,settings){
+  const limit=mode==="full"?6:1,plan=[],last=c.days[c.days.length-1].number;
+  const hearing=(day,wid,recall=false)=>{
+    for(const side of["prosecutor","defense"]){
+      const other=side==="prosecutor"?"defense":"prosecutor";
+      for(let q=1;q<=limit;q++){
+        plan.push({type:"question",day,agent:side,witness:wid,side,q,limit,recall,
+          phase:side==="prosecutor"?"examination":"cross-examination"});
+        if(settings.objections){plan.push({type:"objection",day,agent:other,witness:wid,side,q,limit});
+          plan.push({type:"ruling",day,agent:"judge",witness:wid,side,q,limit});}
+        plan.push({type:"answer",day,agent:wid,witness:wid,side,q,limit});}}
+    if(settings.judge_questions){plan.push({type:"judge_question",day,agent:"judge",witness:wid,side:"judge"});
+      plan.push({type:"answer",day,agent:wid,witness:wid,side:"judge"});}};
+  for(const day of c.days){
+    plan.push({type:"day_start",day:day.number,agent:null});
+    if(day.number===1){plan.push({type:"charge",day:1,agent:"judge"},
+      {type:"private",day:1,agent:"defense"},{type:"private",day:1,agent:"accused"},
+      {type:"opening",day:1,agent:"prosecutor"},{type:"opening",day:1,agent:"defense"});}
+    for(const wid of day.hear)hearing(day.number,wid);
+    if(day.hear.length)plan.push({type:"argument",day:day.number,agent:"prosecutor"},
+      {type:"argument",day:day.number,agent:"defense"});
+    if(c.recall_day===day.number)plan.push({type:"recall_choice",day:day.number,agent:"prosecutor"},
+      {type:"recall_choice",day:day.number,agent:"defense"});
+    if(day.number===last)plan.push({type:"accused_speech",day:day.number,agent:"accused"},
+      {type:"private",day:day.number,agent:"defense"},{type:"private",day:day.number,agent:"accused"},
+      {type:"closing",day:day.number,agent:"prosecutor"},{type:"closing",day:day.number,agent:"defense"},
+      {type:"judge_lawyer_question",day:day.number,agent:"judge",side:"prosecutor"},
+      {type:"lawyer_answer",day:day.number,agent:"prosecutor"},
+      {type:"judge_lawyer_question",day:day.number,agent:"judge",side:"defense"},
+      {type:"lawyer_answer",day:day.number,agent:"defense"},
+      {type:"rebuttal",day:day.number,agent:"prosecutor"},
+      {type:"rebuttal",day:day.number,agent:"defense"},
+      {type:"verdict",day:day.number,agent:settings.jury?"jury":"judge"});
+  }
+  browserPlan._hearing=hearing;
+  return plan;
+}
+function instruction(c,step){
+  const w=step.witness?c.agents.find(a=>a.id===step.witness):null;
+  switch(step.type){
+    case"charge":return"Read the charge from the public record and open the trial.";
+    case"opening":return"Give your opening statement. Name evidence IDs you will rely on and the one question this trial must answer.";
+    case"closing":return"Give your closing. Walk through strongest evidence by ID, answer the other side, end with the verdict you ask for.";
+    case"verdict":return"Give your verdict from the public record only. Exactly:\nVerdict: Guilty / Not guilty\nKey evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100";
+    case"question":return`This is ${step.phase}. Question ${step.q} of ${step.limit} to ${w.label}. Ask ONE sharp question about contradictions, time gaps and evidence IDs. Or reply exactly: PASS`;
+    case"answer":return"Answer only the question just asked. If you do not know, say \"I don't know.\"";
+    case"objection":return"Object only on leading, hearsay, speculation or irrelevant: reply OBJECTION: <ground> — <reason>. Otherwise exactly: NO OBJECTION";
+    case"ruling":return"Rule on the objection. Start exactly 'Sustained.' or 'Overruled.' plus one sentence.";
+    case"judge_question":return`Ask ${w.label} ONE clarifying question. Output only the question.`;
+    case"argument":return step.agent==="prosecutor"
+      ?"Argument round. Argue to prove guilt using only record evidence: cite IDs, contradictions, what police proved. A brief real-life analogy is allowed, clearly as analogy. Fresh words."
+      :"Argument round. Argue innocence / not proved: cite gaps, reasonable doubt, what police failed to prove. A brief real-life analogy is allowed, clearly as analogy. Fresh words.";
+    case"judge_lawyer_question":return`Ask the ${step.side==="prosecutor"?"Prosecutor":"Defense Lawyer"} ONE hard question about the weakest point in their case.`;
+    case"lawyer_answer":return"Answer the Judge directly, citing evidence IDs. Do not repeat your closing.";
+    case"rebuttal":return"Final rebuttal: answer the other side point by point, cite strongest evidence IDs, end with the verdict justice requires. Fresh words.";
+    case"accused_speech":return"You may speak in your defence or remain silent. To remain silent reply exactly: PASS";
+    case"recall_choice":return"Name up to two witnesses to recall exactly as listed, or PASS:\n"+
+      c.agents.filter(a=>a.role==="witness").map(a=>"- "+a.label).join("\n");
+    case"private":return step.agent==="defense"
+      ?"PRIVATE consultation with the accused. Not said in court. Ask what you need to defend them."
+      :"PRIVATE consultation with your defense lawyer. Not said in court. Reply to their last private message.";
+  }return"Speak now.";
+}
+function buildMessagesBrowser(agent,record,privateChat,task){
+  let system=COMMON+"\n\nYOUR ROLE\n"+(ROLE_PROMPTS[agent.role]||"")+
+    "\n\nYOUR PRIVATE FILE\n"+(agent.private_text||"(none — you are the Judge)");
+  let user="PUBLIC RECORD\n"+record;
+  if(privateChat&&privateChat.length)user+="\n\nPRIVATE CHAT (only Defense and Accused see this)\n"+
+    privateChat.map(m=>m.speaker+": "+m.text).join("\n");
+  user+="\n\nYOUR TASK NOW\n"+task;
+  return[{role:"system",content:system},{role:"user",content:user}];
+}
+let mockCount=0;
+function mockReply(task,agent){
+  mockCount++;const pick=a=>a[mockCount%a.length],low=task.toLowerCase();
+  if(low.includes("object only"))return"NO OBJECTION";
+  if(low.includes("rule on the objection"))return"Overruled. The witness will answer.";
+  if(low.includes("clarifying question"))return"To be clear: what exactly did you personally observe?";
+  if(low.includes("name up to two"))return"PASS";
+  if(low.includes("remain silent"))return"I will speak. I did not do what the charge says; judge only the evidence.";
+  if(low.includes("reply exactly: pass"))return pick(["Tell the court exactly what you personally saw.",
+    "Walk us through that moment step by step.","What did you observe yourself, and what are you assuming?"]);
+  if(low.includes("answer only"))return pick(["That is what I personally saw; beyond that I would be guessing.",
+    "I remember the main facts; small details I cannot swear to."]);
+  if(low.includes("argument round")||low.includes("final rebuttal"))
+    return agent.role==="prosecutor"?pick(["Together, the timeline, access and contradictions prove guilt; no innocent account fits all three.",
+      "Each exhibit removes one innocent possibility until only one account remains."])
+    :pick(["Suspicion is not proof; the gaps in time and access are reasonable doubt.",
+      "Every exhibit has an innocent explanation never excluded — that is 'not proved'."]);
+  if(low.includes("hard question"))return"Counsel, what is the weakest link in your case?";
+  if(low.includes("answer the judge"))return"Your Honour, read as a whole, the record answers that point.";
+  if(low.includes("read the charge"))return"This court is in session. The charge will be tried on evidence spoken in open court.";
+  if(low.includes("verdict"))return"Verdict: Not guilty\nKey evidence: the record leaves reasonable doubt.\nWeak points: gaps remain.\nConfidence: 60";
+  if(low.includes("private"))return"Privately: let us be ready for anything that could surprise us in court.";
+  if(low.includes("opening"))return"Judge this case only on evidence that enters the public record, item by item.";
+  if(low.includes("closing"))return"Weigh what was actually proved, not what was merely claimed.";
+  return"I have nothing to add beyond the public record.";
+}
+async function callBrowserModel(model,messages,task,agent){
+  if(model==="mock")return mockReply(task,agent);
+  const key=userKey();
+  if(!key)throw new Error("Add your OpenRouter API key on the Cases page (saved on this device), or choose mock.");
+  const resp=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",
+    headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json","X-Title":"AI Court"},
+    body:JSON.stringify({model,messages,temperature:.7,max_tokens:2000,
+      reasoning:{effort:"low",exclude:true},provider:{data_collection:"deny"}})});
+  const data=await resp.json().catch(()=>({}));
+  if(!resp.ok)throw new Error("OpenRouter "+resp.status+": "+(data.error?.message||"busy — retrying"));
+  let text=data.choices?.[0]?.message?.content||"";
+  text=text.replace(/<think>[\s\S]*?<\/think>/gi,"").trim();
+  if(!text)throw new Error("Free model replied empty — retrying");
+  return text.split(/\s+/).slice(0,400).join(" ");
+}
+function browserState(){
+  const r=browserRun,c=browserCase;
+  const exhibits={};
+  for(const t of r.turns)for(const id of(t.text.match(/\bE\d+\b/g)||[]))
+    exhibits[id]??={id,introduced_by:t.speaker,day:t.day,seq:t.seq};
+  return{run_id:"browser",case_id:"browser",case_name:c.name,status:r.status,mode:r.mode,
+    models:r.models,agents:c.agents,turns:r.turns,pointer:r.pointer,total_steps:r.plan.length,
+    error:r.error,verdict:r.verdict,verdict_label:r.verdict_label,
+    calls_this_run:r.calls,calls_today_local:r.calls,estimate_calls:r.plan.length,
+    settings:r.settings,log:r.log,wait_until:null,
+    exhibits:Object.values(exhibits).sort((a,b)=>+a.id.slice(1)-+b.id.slice(1))};
+}
+function saveBrowser(){try{localStorage.setItem("aicourt_browser",JSON.stringify(
+  {case:browserCase,run:browserRun}));}catch(e){}}
+async function browserStep(){
+  const r=browserRun,c=browserCase;
+  const add=(day,speaker,role,kind,text)=>r.turns.push(
+    {seq:r.turns.length+1,day,speaker,role,kind,text});
+  while(r.pointer<r.plan.length){
+    const step=r.plan[r.pointer],last=r.turns[r.turns.length-1];
+    if(step.type==="ruling"&&last?.kind==="objection"&&/no objection/i.test(last.text)){r.pointer++;continue;}
+    if(step.type==="answer"&&last?.kind==="ruling"&&/^sustained/i.test(last.text.trim())){r.pointer++;continue;}
+    if(["answer","objection","ruling"].includes(step.type)||(step.type==="question"&&step.q>1)){
+      const recent=[...r.turns].reverse().find(t=>t.kind==="question"&&t.role===step.side);
+      if(recent&&last&&recent.seq===last.seq&&recent.text.trim().toUpperCase()==="PASS"){r.pointer++;continue;}}
+    break;}
+  if(r.pointer>=r.plan.length){r.status="completed";saveBrowser();return;}
+  const step=r.plan[r.pointer];
+  if(step.type==="day_start"){
+    const day=c.days.find(d=>d.number===step.day);
+    if(r.pointer===0)add(1,"Clerk","clerk","public_record",c.public_record_start);
+    for(const rel of(day.releases.length?day.releases:["No new public information today."]))
+      add(day.number,"Clerk","clerk","release",rel);
+    if(c.recall_day===day.number)add(day.number,"Clerk","clerk","release",
+      "Today is the recall day: each side may recall up to two witnesses.");
+  }else{
+    const agent=step.agent==="jury"?{id:"jury",role:"judge",label:"Jury",private_text:null}
+      :c.agents.find(a=>a.id===step.agent);
+    const model=r.models[agent.id]||r.models.judge||DEFAULT_MODEL;
+    const record=r.turns.map(t=>`[${t.seq}] ${t.speaker}: ${t.text}`).join("\n");
+    const task=instruction(c,step);
+    const messages=buildMessagesBrowser(agent,record,
+      ["defense","accused"].includes(agent.role)?r.privateChat:null,task);
+    if(model!=="mock")r.calls++;
+    const reply=await callBrowserModel(model,messages,task,agent);
+    if(step.type==="private"){r.privateChat.push({speaker:agent.label,text:reply});
+      if(agent.role==="accused")add(step.day,"Clerk","clerk","note",
+        "The Defense Lawyer and the Accused consulted privately.");}
+    else if(step.type==="recall_choice"){
+      const chosen=c.agents.filter(a=>a.role==="witness"&&
+        reply.toLowerCase().includes(a.label.toLowerCase().split(" (")[0])).slice(0,2);
+      add(step.day,agent.label,agent.role,"recall_choice",
+        chosen.length?"I recall: "+chosen.map(a=>a.label).join(", ")+".":"PASS — I recall no witnesses.");
+      let at=r.pointer+1;
+      if(r.plan[at]?.type==="recall_choice")at++;
+      const before=r.plan.length;
+      for(const w of chosen)browserPlan._hearing(step.day,w.id,true);
+      const extra=r.plan.splice(before);r.plan.splice(at,0,...extra);
+    }
+    else if(step.type==="accused_speech"&&reply.trim().toUpperCase()==="PASS")
+      add(step.day,"Clerk","clerk","note","The Accused chose to remain silent.");
+    else if(step.type==="question")
+      add(step.day,`${agent.label} → ${c.agents.find(a=>a.id===step.witness).label}`,
+        agent.role,"question",reply);
+    else{add(step.day,agent.label,agent.role,step.type,reply);
+      if(step.type==="verdict"){r.verdict=reply;
+        const line=(reply.match(/verdict\s*:\s*(.+)/i)||[])[1]||"";
+        r.verdict_label=/not guilty/i.test(line)?"Not guilty":/guilty/i.test(line)?"Guilty":"Unclear";}}
+  }
+  r.pointer++;r.error=null;
+  r.status=r.pointer>=r.plan.length?"completed":"running";
+  saveBrowser();
+}
+async function runBrowserTrial(){
+  browserStop=false;showPage("court");
+  let failures=0;
+  while(!browserStop&&browserRun.status!=="completed"){
+    try{await browserStep();failures=0;}
+    catch(e){browserRun.error=e.message;failures++;
+      toast(e.message+" — retrying automatically…");
+      if(/api key/i.test(e.message))break;
+      await new Promise(r=>setTimeout(r,Math.min(60000,5000*failures)));continue;}
+    showRun(browserState());applyFilter();
+    await new Promise(r=>setTimeout(r,350));
+  }
+  showRun(browserState());
+  if(browserRun.status==="completed"){showPage("result");toast("🔨 Verdict delivered!");}
+}
+
 async function init(){
   await loadHealth();await loadModels();await loadCases();await loadRuns();
   const savedCase=localStorage.getItem("aicourt_case"),savedRun=localStorage.getItem("aicourt_run");
@@ -785,6 +1132,9 @@ async function init(){
     catch(e){localStorage.removeItem("aicourt_run");
       toast("Saved trial expired — set it up again above.");}}
   window.scrollTo({top:0});
+  try{const saved=JSON.parse(localStorage.getItem("aicourt_browser")||"null");
+    if(saved?.case&&saved?.run){browserCase=saved.case;browserRun=saved.run;
+      showCase(browserPreview(browserCase));showRun(browserState());}}catch(e){}
   showPage((location.hash||"#cases").slice(1) in PAGE_CARDS?(location.hash||"#cases").slice(1):"cases");
   if(code())$("dbBtn").classList.remove("hidden");
 }
