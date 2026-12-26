@@ -161,7 +161,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         # Only route to providers that do not collect/train on data.
                         "provider": {"data_collection": "deny"},
                     },
-                    timeout=30,
+                    timeout=45,
                 )
             except httpx.HTTPError as exc:
                 raise ModelError(f"Could not reach OpenRouter ({type(exc).__name__}). "
