@@ -209,6 +209,30 @@ box-shadow:inset 0 2px 0 rgba(255,233,189,.5),0 20px 44px rgba(60,35,5,.30)}
 .bar i{background:linear-gradient(90deg,#0052ff,#0e7c86,#c99700)}
 .pill{background:linear-gradient(135deg,var(--sky),#fff)}
 html[data-theme="dark"] .pill{background:#1b3157}
+
+/* modern rich */
+:root{--r:24px}
+body{background:
+ radial-gradient(1000px 500px at 10% -10%,rgba(0,82,255,.28),transparent 60%),
+ radial-gradient(900px 480px at 95% -5%,rgba(14,124,134,.26),transparent 55%),
+ radial-gradient(700px 500px at 50% 110%,rgba(201,151,0,.14),transparent 60%),
+ linear-gradient(180deg,var(--bg2),var(--bg) 420px)}
+.topbar{backdrop-filter:blur(16px) saturate(1.4)}
+.card{border-radius:24px;backdrop-filter:blur(6px)}
+header.hero h1{font-size:clamp(38px,7vw,62px)}
+.pages{position:sticky;top:58px;z-index:15;padding:8px 12px;border-radius:99px;
+background:color-mix(in srgb,var(--card) 78%,transparent);backdrop-filter:blur(14px);
+border:1px solid var(--line);box-shadow:0 12px 32px rgba(11,42,91,.12)}
+.pagebtn{border:0;background:transparent}
+.seat{backdrop-filter:blur(4px)}
+.avatar{box-shadow:0 8px 20px rgba(11,42,91,.16)}
+.drop{background:linear-gradient(160deg,var(--card2),var(--sky))}
+.controls{border-radius:18px;margin-top:10px;border:1px solid var(--line)}
+@media(max-width:640px){
+ .pages{position:fixed;left:10px;right:10px;bottom:12px;top:auto;z-index:25}
+ main{padding-bottom:110px}
+ .pagebtn{min-width:0;font-size:13px;padding:10px 4px}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -385,8 +409,8 @@ const visitorId=localStorage.getItem("aicourt_visitor")||(()=>{const v="v"+Math.
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ICONS={judge:"👩‍⚖️",prosecutor:"⚔️",defense:"🛡️",accused:"🧑",complainant:"🙋",police:"👮",witness:"👁️",clerk:"📜"};
 let caseData=null,runData=null,freeModels=[],autoRunning=false,thinkingAgent=null,lastZipFile=null,lastWasSample=false,lastRunConfig=null;
-const code=()=>sessionStorage.getItem("aicourt_code")||"";
-const userKey=()=>sessionStorage.getItem("aicourt_user_key")||"";
+const code=()=>localStorage.getItem("aicourt_code")||sessionStorage.getItem("aicourt_code")||"";
+const userKey=()=>localStorage.getItem("aicourt_user_key")||sessionStorage.getItem("aicourt_user_key")||"";
 const DEFAULT_MODEL="openrouter/free";
 async function api(path,opts={}){
   opts.headers={...(opts.headers||{}),"X-Access-Code":code(),"X-OpenRouter-Key":userKey(),"X-Visitor-Id":visitorId};
@@ -414,16 +438,16 @@ async function loadHealth(){
 }
 function updateKeyStatus(){
   $("keyStatus").textContent=code()?"👑 Owner mode on — the server key will be used."
-    :userKey()?"✓ Your key is saved in this tab — your quota will be used."
+    :userKey()?"✓ Your key is saved on this device — your quota will be used."
     :"No key yet — the mock model works, real models need a key or owner mode.";
 }
-$("accessBtn").onclick=async()=>{sessionStorage.setItem("aicourt_code",$("accessCode").value.trim());
+$("accessBtn").onclick=async()=>{localStorage.setItem("aicourt_code",$("accessCode").value.trim());
   const d=await apiJson("/api/models").catch(()=>null);
   if(d&&d.owner)toast("Owner mode on 👑");
-  else{sessionStorage.removeItem("aicourt_code");toast("Wrong owner code");}
+  else{localStorage.removeItem("aicourt_code");toast("Wrong owner code");}
   updateKeyStatus();loadModels();};
 $("userKeyBtn").onclick=()=>{const v=$("userKey").value.trim();
-  if(v)sessionStorage.setItem("aicourt_user_key",v);else sessionStorage.removeItem("aicourt_user_key");
+  if(v)localStorage.setItem("aicourt_user_key",v);else localStorage.removeItem("aicourt_user_key");
   $("userKey").value="";updateKeyStatus();loadModels();toast(v?"Key saved in this tab ✓":"Key removed");};
 
 function modelOptions(selected){
@@ -508,10 +532,16 @@ function showCase(c){
   $("readme").textContent=c.readme;
   $("shortEst").textContent=`1 question per side per witness. About ${c.estimate_short} model calls at most.`;
   $("fullEst").textContent=`Up to 6 questions per side per witness. About ${c.estimate_full} model calls at most — may take two days on the free limit.`;
+  const savedSetup=JSON.parse(localStorage.getItem("aicourt_setup")||"null");
+  if(savedSetup){$("setObjections").checked=savedSetup.settings?.objections!==false;
+    $("setJudgeQ").checked=savedSetup.settings?.judge_questions!==false;
+    $("setJury").checked=!!savedSetup.settings?.jury;
+    const m=document.querySelector(`input[name=mode][value="${savedSetup.mode}"]`);
+    if(m)m.checked=true;}
   $("agents").innerHTML=c.agents.map(a=>`<div class="agent">
     <div class="who">${ICONS[a.role]||""} ${esc(a.label)}
     <small>${a.filename?esc(a.filename)+" — private":"no private file"}</small></div>
-    <select data-agent="${esc(a.id)}" aria-label="Model for ${esc(a.label)}">${modelOptions(DEFAULT_MODEL)}</select></div>`).join("");
+    <select data-agent="${esc(a.id)}" aria-label="Model for ${esc(a.label)}">${modelOptions(savedSetup?.models?.[a.id]||DEFAULT_MODEL)}</select></div>`).join("");
   showPage("setup");
 }
 function applyToAll(v){document.querySelectorAll("[data-agent]").forEach(s=>{
@@ -535,6 +565,7 @@ $("createRunBtn").onclick=async()=>{
         jury:$("setJury").checked}})});
     lastRunConfig={mode,models,settings:{objections:$("setObjections").checked,
       judge_questions:$("setJudgeQ").checked,jury:$("setJury").checked}};
+    localStorage.setItem("aicourt_setup",JSON.stringify(lastRunConfig));
     showRun(r);toast("Trial set up ✓ Press Start when ready.");
     showPage("court");
   }catch(e){msg($("runMsg"),e.message);}
