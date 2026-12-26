@@ -61,9 +61,10 @@ describe("export report secrecy", () => {
 
   it("all formats share verdict + transcript core; exhibits + addressee present", async () => {
     const { caseData, state } = await completedTrial();
-    const r = buildReport(caseData, state, {
-      models: Object.fromEntries(caseData.agents.map((a) => [a.id, "groq:llama-3.3-70b-versatile"])),
-    });
+    state.callsUsed = 99;
+    state.errors = ["OpenRouter failed (error 429) attempt 2 llama-3.3-70b-versatile"];
+    state.error = "Groq failed attempt 1";
+    const r = buildReport(caseData, state);
     expect(r.verdictLabel).toBe("Not guilty");
     expect(r.confidence).toBe("60");
     expect(r.exhibits.some((e) => e.id === "E1")).toBe(true);
@@ -72,6 +73,14 @@ describe("export report secrecy", () => {
     for (const out of [md, txt, html, json]) {
       expect(out).toContain("Not guilty");
       expect(out).toContain("E1");
+    }
+    for (const out of [md, txt, html, json]) {
+      expect(out).not.toContain("llama");
+      expect(out).not.toContain("429");
+      expect(out).not.toContain("Calls used");
+      expect(out).not.toContain("Models used");
+      expect(out).not.toContain("Errors and failed");
+      expect(out).not.toContain("attempt");
     }
     for (const out of [md, txt, html]) expect(out).toContain("→");
     expect(json).toContain('"addressee"');

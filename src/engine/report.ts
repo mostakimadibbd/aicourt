@@ -21,10 +21,7 @@ export type ExportFormat = typeof EXPORT_FORMATS[number]["id"];
 
 export interface ReportOptions {
   includePrivate?: boolean;
-  models?: Record<string, string>;
   marks?: Record<string, boolean>;
-  /** Extra plain-word error notices (e.g. UI notices). */
-  errors?: string[];
   date?: Date;
 }
 
@@ -38,7 +35,6 @@ export interface TrialReport {
   date: string;
   inProgress: boolean;
   statusLabel: string;
-  modelsPerRole: { role: string; model: string }[];
   cast: { label: string; role: string; file: string | null }[];
   publicRecord: string;
   exhibits: { id: string; firstMentionedBy: string; day: number }[];
@@ -46,8 +42,6 @@ export interface TrialReport {
   verdict: string | null;
   verdictLabel: string | null;
   confidence: string | null;
-  callsUsed: number;
-  errors: string[];
   /** Only after verdict, else null. */
   truth: { filename: string; text: string }[] | null;
   scoreSheet: { point: string; marked: boolean }[] | null;
@@ -62,7 +56,6 @@ export function buildReport(
   caseData: CaseData, state: TrialState, options: ReportOptions = {},
 ): TrialReport {
   const completed = state.status === "completed" && !!state.verdict;
-  const models = options.models ?? {};
   const labelOf = (id: string | null) =>
     caseData.agents.find((a) => a.id === id)?.label ?? null;
 
@@ -83,17 +76,12 @@ export function buildReport(
     byDay.set(t.day, [...(byDay.get(t.day) ?? []), turn]);
   }
   const confidence = state.verdict?.match(/confidence[*_\s]*:\s*(\d+)/i)?.[1] ?? null;
-  const errors = [...(state.errors ?? []), ...(options.errors ?? [])];
-  if (state.error) errors.push(state.error);
 
   return {
     caseName: caseData.name,
     date: (options.date ?? new Date()).toISOString().slice(0, 10),
     inProgress: !completed,
     statusLabel: completed ? "Trial complete" : "Trial in progress",
-    modelsPerRole: caseData.agents.map((a) => ({
-      role: a.label, model: models[a.id] ?? "—",
-    })),
     cast: caseData.agents.map((a) => ({
       label: a.label, role: a.role, file: a.filename,
     })),
@@ -105,8 +93,6 @@ export function buildReport(
     verdict: completed ? state.verdict : null,
     verdictLabel: completed ? state.verdictLabel : null,
     confidence: completed ? confidence : null,
-    callsUsed: state.callsUsed,
-    errors,
     truth: completed ? caseData.truthFiles : null,
     scoreSheet: completed
       ? caseData.scorePoints.map((point, i) => ({
@@ -133,9 +119,7 @@ export function reportToMarkdown(r: TrialReport): string {
   const out: string[] = [];
   out.push(`# AI Court — ${r.caseName}`);
   if (r.inProgress) out.push(`\n**Trial in progress** — no verdict yet.`);
-  out.push(`\nDate: ${r.date}  \nCalls used: ${r.callsUsed}`);
-  out.push(`\n## Models used\n`);
-  for (const m of r.modelsPerRole) out.push(`- ${m.role}: ${m.model}`);
+  out.push(`\nDate: ${r.date}`);
   out.push(`\n## Cast\n`);
   for (const c of r.cast) out.push(`- ${c.label} (${c.role})${c.file ? ` — ${c.file}` : ""}`);
   out.push(`\n## Public record\n\n${r.publicRecord}`);
@@ -154,10 +138,6 @@ export function reportToMarkdown(r: TrialReport): string {
     out.push(`\n## Verdict\n\n**${r.verdictLabel ?? ""}**` +
       (r.confidence ? ` — confidence ${r.confidence}/100` : "") +
       `\n\n${r.verdict}`);
-  }
-  if (r.errors.length) {
-    out.push(`\n## Errors and failed attempts\n`);
-    for (const e of r.errors) out.push(`- ${e}`);
   }
   if (r.truth) {
     out.push(`\n## The truth (revealed after the verdict)`);
@@ -220,9 +200,7 @@ export async function reportToHtml(r: TrialReport): Promise<string> {
 <p class="noprint">To save as PDF: use your browser's Print, then “Save as PDF”.</p>
 <h1>AI Court — ${esc(r.caseName)}</h1>
 ${r.inProgress ? `<p class="progress">Trial in progress — no verdict yet.</p>` : ""}
-<p>Date: ${esc(r.date)} · Calls used: ${r.callsUsed}</p>
-<h2>Models used</h2><table>${r.modelsPerRole.map((m) =>
-  `<tr><td>${esc(m.role)}</td><td>${esc(m.model)}</td></tr>`).join("")}</table>
+<p>Date: ${esc(r.date)}</p>
 <h2>Cast</h2><table>${r.cast.map((c) =>
   `<tr><td>${esc(c.label)}</td><td>${esc(c.role)}</td><td>${esc(c.file ?? "no file")}</td></tr>`).join("")}</table>
 <h2>Public record</h2>${paras(r.publicRecord)}
@@ -243,16 +221,13 @@ ${r.inProgress ? `<p class="progress">Trial in progress — no verdict yet.</p>`
   if (r.verdict)
     parts.push(`<h2>Verdict</h2><p><b>${esc(r.verdictLabel ?? "")}</b>${
       r.confidence ? ` — confidence ${esc(r.confidence)}/100` : ""}</p>${paras(r.verdict)}`);
-  if (r.errors.length)
-    parts.push(`<h2>Errors and failed attempts</h2><ul>${
-      r.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>`);
   if (r.truth)
     parts.push(`<h2>The truth (revealed after the verdict)</h2>${
       r.truth.map((f) => `<h3>${esc(f.filename)}</h3>${paras(f.text)}`).join("")}`);
   if (r.scoreSheet) {
-    const marked = r.scoreSheet.filter((s) => s.marked).length;
+    const marked = r.scoreSheet.filter((x) => x.marked).length;
     parts.push(`<h2>Score sheet (${marked} of ${r.scoreSheet.length})</h2><ul>${
-      r.scoreSheet.map((s) => `<li>${s.marked ? "☑" : "☐"} ${esc(s.point)}</li>`).join("")}</ul>`);
+      r.scoreSheet.map((x) => `<li>${x.marked ? "☑" : "☐"} ${esc(x.point)}</li>`).join("")}</ul>`);
   }
   if (r.privateSection) {
     parts.push(`<h2>Private material (included at your request)</h2>
@@ -271,7 +246,6 @@ export function reportToJson(r: TrialReport): string {
   return JSON.stringify({ kind: "aicourt-report", version: 1, report: r }, null, 2);
 }
 
-/** Word .docx. The docx library is loaded only when this is called. */
 export async function reportToDocx(r: TrialReport): Promise<Blob> {
   const { Document, Packer, Paragraph, HeadingLevel, TextRun } =
     await import("docx");
@@ -283,12 +257,9 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   const body = (text: string) => {
     for (const para of text.split(/\n{2,}/)) p(para.replace(/\n/g, " "));
   };
-
   h(`AI Court — ${r.caseName}`, HeadingLevel.TITLE);
   if (r.inProgress) p("Trial in progress — no verdict yet.", true);
-  p(`Date: ${r.date} · Calls used: ${r.callsUsed}`);
-  h("Models used", HeadingLevel.HEADING_1);
-  for (const m of r.modelsPerRole) p(`${m.role}: ${m.model}`);
+  p(`Date: ${r.date}`);
   h("Cast", HeadingLevel.HEADING_1);
   for (const c of r.cast) p(`${c.label} (${c.role})${c.file ? ` — ${c.file}` : ""}`);
   h("Public record", HeadingLevel.HEADING_1);
@@ -303,13 +274,8 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
   for (const d of r.transcriptByDay) {
     h(`Day ${d.day}`, HeadingLevel.HEADING_2);
     for (const t of d.turns) {
-      children.push(new Paragraph({
-        keepNext: true,
-        children: [new TextRun({
-          text: `[${t.seq}] ${speakerLine(t)} (${t.kind.replace(/_/g, " ")})`,
-          bold: true,
-        })],
-      }));
+      children.push(new Paragraph({ keepNext: true, children: [new TextRun({
+        text: `[${t.seq}] ${speakerLine(t)} (${t.kind.replace(/_/g, " ")})`, bold: true })] }));
       body(t.text);
       if (++n % 100 === 0) await new Promise((res) => setTimeout(res, 0));
     }
@@ -319,18 +285,14 @@ export async function reportToDocx(r: TrialReport): Promise<Blob> {
     p(`${r.verdictLabel ?? ""}${r.confidence ? ` — confidence ${r.confidence}/100` : ""}`, true);
     body(r.verdict);
   }
-  if (r.errors.length) {
-    h("Errors and failed attempts", HeadingLevel.HEADING_1);
-    for (const e of r.errors) p(e);
-  }
   if (r.truth) {
     h("The truth (revealed after the verdict)", HeadingLevel.HEADING_1);
     for (const f of r.truth) { h(f.filename, HeadingLevel.HEADING_2); body(f.text); }
   }
   if (r.scoreSheet) {
-    const marked = r.scoreSheet.filter((s) => s.marked).length;
+    const marked = r.scoreSheet.filter((x) => x.marked).length;
     h(`Score sheet (${marked} of ${r.scoreSheet.length})`, HeadingLevel.HEADING_1);
-    for (const s of r.scoreSheet) p(`${s.marked ? "☑" : "☐"} ${s.point}`);
+    for (const x of r.scoreSheet) p(`${x.marked ? "☑" : "☐"} ${x.point}`);
   }
   if (r.privateSection) {
     h("Private material (included at your request)", HeadingLevel.HEADING_1);

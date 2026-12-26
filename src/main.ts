@@ -700,7 +700,7 @@ async function doExport(idPrefix: string, format: string) {
   const includePrivate =
     (document.getElementById(`${idPrefix}Private`) as HTMLInputElement | null)?.checked ?? false;
   const report = buildReport(caseData, runner.state,
-    { includePrivate, models, marks, errors: notices });
+    { includePrivate, marks });
   const base = `ai-court-${caseData.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-report`;
   try {
     if (msg) msg.textContent = "Building report…";
