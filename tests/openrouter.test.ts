@@ -41,15 +41,20 @@ describe("openrouter", () => {
     expect(body).toContain('"data_collection":"deny"');
     expect(cleanReply("<reasoning>x</reasoning>hi")).toBe("hi");
   });
-  it("retries 429 then succeeds", async () => {
-    let n = 0;
-    const fetchFn = vi.fn(async () => (++n < 3
+  it("retries 429 then succeeds, counting attempts", async () => {
+    let n = 0; const attempts: number[] = []; const failures: string[] = [];
+    const fetchFn = vi.fn(async () => (++n < 2
       ? new Response(JSON.stringify({ error: { message: "slow down" } }), { status: 429 })
       : ok("done")));
     const model = createOpenRouterModel({ apiKey: "k", models: {},
       fetchFn: fetchFn as never, sleep: noSleep, minSpacingMs: 0 });
-    expect(await model(req)).toBe("done");
-    expect(n).toBe(3);
+    const r = { ...req,
+      onAttempt: (i: { attempt: number }) => attempts.push(i.attempt),
+      onFailure: (i: { message: string }) => failures.push(i.message) };
+    expect(await model(r as never)).toBe("done");
+    expect(n).toBe(2);
+    expect(attempts).toEqual([1, 2]);
+    expect(failures[0]).toContain("429");
   });
   it("switches to fallback model with notice", async () => {
     const notices: string[] = [];
@@ -59,7 +64,7 @@ describe("openrouter", () => {
         : ok("fallback answer"));
     const model = createOpenRouterModel({ apiKey: "k",
       models: { judge: "bad/model:free" }, fallbacks: ["openrouter/free"],
-      fetchFn: fetchFn as never, sleep: noSleep, minSpacingMs: 0, maxRetries: 0,
+      fetchFn: fetchFn as never, sleep: noSleep, minSpacingMs: 0,
       onNotice: (m) => notices.push(m) });
     expect(await model(req)).toBe("fallback answer");
     expect(notices.join(" ")).toContain("Switched");
@@ -71,16 +76,13 @@ describe("openrouter", () => {
       fetchFn: fetchFn as never, sleep: noSleep, minSpacingMs: 0 });
     await expect(model(req)).rejects.toThrow("Invalid API key");
   });
-  it("daily limit waits for reset then continues", async () => {
-    let n = 0; const waits: number[] = [];
-    const fetchFn = vi.fn(async () => (++n === 1
-      ? new Response(JSON.stringify({ error: { message: "daily limit" } }), { status: 429 })
-      : ok("after reset")));
+  it("daily limit stops at once with reset time, no silent waiting", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(JSON.stringify({ error: { message: "daily limit" } }), { status: 429 }));
     const model = createOpenRouterModel({ apiKey: "k", models: {},
-      fetchFn: fetchFn as never, minSpacingMs: 0,
-      sleep: async (ms) => { waits.push(ms); } });
-    expect(await model(req)).toBe("after reset");
-    expect(waits.some((w) => w > 0)).toBe(true);
+      fetchFn: fetchFn as never, minSpacingMs: 0, sleep: noSleep });
+    await expect(model(req)).rejects.toThrow("Daily free limit");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(nextResetUtc(new Date("2026-12-26T10:00:00Z")).toISOString())
       .toBe("2026-12-27T00:00:00.000Z");
   });

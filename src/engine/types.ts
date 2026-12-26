@@ -141,6 +141,9 @@ export interface TrialState {
   verdictLabel: "Guilty" | "Not guilty" | null;
   callsUsed: number;
   error: string | null;
+  errorKind?: string | null;
+  errorStatus?: number | null;
+  errorAgentId?: string | null;
 }
 
 export interface ChatMessage {
@@ -148,10 +151,23 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface AttemptInfo {
+  agentId: string; agentLabel: string; model: string;
+  attempt: number; modelIndex: number; startedAt: number;
+}
+export interface FailureInfo {
+  agentId: string; agentLabel: string; model: string; attempt: number;
+  status: number | null; kind: string; message: string;
+}
 export interface ModelRequest {
   agent: Agent;
   step: PlanStep;
   messages: ChatMessage[];
+  signal?: AbortSignal;
+  /** Only true after the user explicitly chose to relax privacy for one turn. */
+  privacyRelaxed?: boolean;
+  onAttempt?: (info: AttemptInfo) => void;
+  onFailure?: (info: FailureInfo) => void;
 }
 
 /** Anything that can answer one model request (mock now, OpenRouter later). */

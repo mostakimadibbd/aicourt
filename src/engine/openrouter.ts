@@ -1,23 +1,29 @@
 // OpenRouter client. The user's own key is passed in by the UI and
 // kept on the device only; it is never stored in code or logged.
 // Only free models: ids ending in ":free", plus "openrouter/free".
+//
+// Failure behaviour (fixed 2026-12-26): the hard timeout covers the
+// WHOLE request including reading the body; at most 2 tries per
+// model and 2 models per turn, then it stops and the UI offers
+// Retry / Change model. Every attempt and every failure is reported
+// through callbacks at once. Pause aborts fetch and waits.
 
 import type { ModelFn, ModelRequest } from "./types";
 
 export const DEFAULT_MODEL = "openrouter/free";
 export const MOCK_MODEL = "mock";
 const API = "https://openrouter.ai/api/v1";
+export const HARD_TIMEOUT_MS = 45000;
+export const MAX_TRIES_PER_MODEL = 2;
+export const MAX_MODELS_PER_TURN = 2;
 
 export interface FreeModel { id: string; name: string }
-
 type FetchFn = typeof fetch;
-const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function isFreeModel(id: string): boolean {
   return id === DEFAULT_MODEL || id.endsWith(":free");
 }
 
-/** Current free models from OpenRouter, with openrouter/free and mock first. */
 export async function listFreeModels(fetchFn: FetchFn = fetch): Promise<FreeModel[]> {
   const base: FreeModel[] = [
     { id: DEFAULT_MODEL, name: "OpenRouter Free (auto)" },
@@ -37,21 +43,28 @@ export async function listFreeModels(fetchFn: FetchFn = fetch): Promise<FreeMode
   }
 }
 
-export class DailyLimitError extends Error {
-  readonly resetAt: Date;
-  constructor(message: string, resetAt: Date) {
+export type ModelErrorKind =
+  | "daily" | "privacy" | "auth" | "rate" | "empty"
+  | "timeout" | "http" | "network" | "aborted";
+
+export class ModelError extends Error {
+  readonly status: number | null;
+  readonly kind: ModelErrorKind;
+  readonly resetAt: Date | null;
+  constructor(message: string, kind: ModelErrorKind,
+    status: number | null = null, resetAt: Date | null = null) {
     super(message);
-    this.resetAt = resetAt;
+    this.kind = kind; this.status = status; this.resetAt = resetAt;
+  }
+}
+export class DailyLimitError extends ModelError {
+  constructor(message: string, resetAt: Date) {
+    super(message, "daily", 429, resetAt);
   }
 }
 
-/** Next midnight UTC — when the free daily limit resets. */
 export function nextResetUtc(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-}
-
-function isDailyLimit(status: number, body: string): boolean {
-  return status === 429 && /daily|per day|quota|credits/i.test(body);
 }
 
 export function cleanReply(text: string, maxWords = 400): string {
@@ -63,45 +76,83 @@ export function cleanReply(text: string, maxWords = 400): string {
   return words.length > maxWords ? words.slice(0, maxWords).join(" ") : stripped;
 }
 
+const aborted = () => new ModelError("Paused.", "aborted");
+export function isAbortError(err: unknown): boolean {
+  return err instanceof ModelError && err.kind === "aborted";
+}
+
+/** Sleep that Pause can cancel immediately. */
+export function abortableSleep(
+  ms: number, signal?: AbortSignal,
+  sleepFn: (ms: number) => Promise<void> =
+    (m) => new Promise<void>((r) => setTimeout(r, m)),
+): Promise<void> {
+  if (signal?.aborted) return Promise.reject(aborted());
+  if (!signal) return sleepFn(ms);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(aborted());
+    signal.addEventListener("abort", onAbort, { once: true });
+    sleepFn(ms).then(
+      () => { signal.removeEventListener("abort", onAbort); resolve(); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
+function plainHttpMessage(status: number, serverMsg: string, model: string): ModelError {
+  if (status === 401 || status === 403)
+    return new ModelError(
+      `OpenRouter rejected the key (error ${status}): ${serverMsg}. ` +
+      `Check the key on the Case screen.`, "auth", status);
+  if (status === 404)
+    return new ModelError(
+      `No provider can serve ${model} under the privacy rule ` +
+      `(error 404): ${serverMsg}. The rule asks providers not to ` +
+      `collect your prompts, and some free models have no provider ` +
+      `that accepts it. You can change model, or explicitly retry ` +
+      `this turn without the privacy rule.`, "privacy", status);
+  if (status === 429)
+    return new ModelError(
+      `Rate limited (error 429): ${serverMsg}. Free models allow ` +
+      `about 20 requests a minute.`, "rate", status);
+  return new ModelError(`OpenRouter error ${status}: ${serverMsg}`, "http", status);
+}
+
 export interface OpenRouterOptions {
   apiKey: string;
-  /** Model id per agent id; missing agents use openrouter/free. */
   models: Record<string, string>;
   fallbacks?: string[];
   onNotice?: (message: string) => void;
-  onWaiting?: (resetAt: Date) => void;
   fetchFn?: FetchFn;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   minSpacingMs?: number;
-  maxRetries?: number;
   timeoutMs?: number;
 }
 
-/**
- * A ModelFn that calls OpenRouter: calls spaced under 20/minute,
- * growing-delay retries on 429/5xx/timeout, then fallback free
- * models (with a notice), daily limit waits for the reset.
- */
 export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
   const fetchFn = opts.fetchFn ?? fetch;
-  const sleep = opts.sleep ?? sleepReal;
   const now = opts.now ?? Date.now;
   const spacing = opts.minSpacingMs ?? 3200;
-  const maxRetries = opts.maxRetries ?? 4;
+  const timeoutMs = opts.timeoutMs ?? HARD_TIMEOUT_MS;
   const fallbacks = opts.fallbacks ?? [DEFAULT_MODEL];
   let lastCallAt = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
   async function callOnce(model: string, req: ModelRequest): Promise<string> {
     const wait = lastCallAt + spacing - now();
-    if (wait > 0) await sleep(wait);
+    if (wait > 0) await abortableSleep(wait, req.signal, opts.sleep);
+    if (req.signal?.aborted) throw aborted();
     lastCallAt = now();
+
+    // One controller for the whole request: headers AND body.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 60000);
-    let res: Response;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    const onExternalAbort = () => ctrl.abort();
+    req.signal?.addEventListener("abort", onExternalAbort, { once: true });
     try {
-      res = await fetchFn(`${API}/chat/completions`, {
+      const res = await fetchFn(`${API}/chat/completions`, {
         method: "POST",
         signal: ctrl.signal,
         headers: {
@@ -113,78 +164,175 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
           messages: req.messages,
           max_tokens: 2000,
           reasoning: { effort: "low", exclude: true },
-          provider: { data_collection: "deny" },
+          // Privacy rule stays on unless the user explicitly relaxed
+          // it for this one turn.
+          ...(req.privacyRelaxed ? {} : { provider: { data_collection: "deny" } }),
         }),
       });
+      const bodyText = await res.text(); // still under the timeout
+      if (!res.ok) {
+        let msg = bodyText.slice(0, 300);
+        try {
+          msg = (JSON.parse(bodyText) as { error?: { message?: string } })
+            .error?.message ?? msg;
+        } catch { /* keep raw */ }
+        if (res.status === 429 && /daily|per day|quota|credits/i.test(bodyText)) {
+          const resetAt = nextResetUtc(new Date(now()));
+          throw new DailyLimitError(
+            `Daily free limit reached (error 429): ${msg}. It resets at ` +
+            `${resetAt.toLocaleString()} (your local time). Press Retry after that.`,
+            resetAt);
+        }
+        throw plainHttpMessage(res.status, msg, model);
+      }
+      const data = JSON.parse(bodyText) as {
+        choices?: { message?: { content?: string | { text?: string }[] } }[];
+      };
+      const content = data.choices?.[0]?.message?.content;
+      const text = Array.isArray(content)
+        ? content.map((p) => p.text ?? "").join("")
+        : (content ?? "");
+      const cleaned = cleanReply(text);
+      if (!cleaned)
+        throw new ModelError(
+          `${model} returned an empty reply. This happens with some ` +
+          `free models; retrying or changing model usually helps.`, "empty");
+      return cleaned;
     } catch (err) {
-      throw new Error(
-        err instanceof Error && err.name === "AbortError"
-          ? "The model took too long to answer (timeout)."
-          : `Could not reach OpenRouter: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (err instanceof ModelError) throw err;
+      if (req.signal?.aborted) throw aborted();
+      if (timedOut)
+        throw new ModelError(
+          `${model} did not finish within ${Math.round(timeoutMs / 1000)} ` +
+          `seconds, so the request was stopped.`, "timeout");
+      throw new ModelError(
+        `Could not reach OpenRouter: ${err instanceof Error ? err.message : String(err)}`,
+        "network");
     } finally {
       clearTimeout(timer);
+      req.signal?.removeEventListener("abort", onExternalAbort);
     }
-    const bodyText = await res.text();
-    if (!res.ok) {
-      let msg = bodyText.slice(0, 300);
-      try {
-        msg = (JSON.parse(bodyText) as { error?: { message?: string } }).error?.message ?? msg;
-      } catch { /* keep raw */ }
-      if (isDailyLimit(res.status, bodyText)) {
-        throw new DailyLimitError(
-          `Daily free limit reached. ${msg}`, nextResetUtc(new Date(now())));
-      }
-      const err = new Error(`OpenRouter error ${res.status}: ${msg}`) as Error & { status?: number };
-      err.status = res.status;
-      throw err;
-    }
-    const data = JSON.parse(bodyText) as {
-      choices?: { message?: { content?: string | { text?: string }[] } }[];
-    };
-    const content = data.choices?.[0]?.message?.content;
-    const text = Array.isArray(content)
-      ? content.map((p) => p.text ?? "").join("")
-      : (content ?? "");
-    const cleaned = cleanReply(text);
-    if (!cleaned) throw new Error("The model returned an empty reply.");
-    return cleaned;
   }
 
   async function callWithRetry(req: ModelRequest): Promise<string> {
     const chosen = opts.models[req.agent.id] ?? DEFAULT_MODEL;
-    const chain = [chosen, ...fallbacks.filter((f) => f !== chosen && isFreeModel(f))];
-    let lastError: Error = new Error("No model available.");
+    const chain = [chosen,
+      ...fallbacks.filter((f) => f !== chosen && isFreeModel(f)),
+    ].slice(0, MAX_MODELS_PER_TURN);
+    let lastError: ModelError = new ModelError("No model available.", "http");
     for (let mi = 0; mi < chain.length; mi++) {
       const model = chain[mi]!;
-      if (mi > 0) opts.onNotice?.(`Switched ${req.agent.label} to ${model} after errors.`);
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (mi > 0)
+        opts.onNotice?.(`Switched ${req.agent.label} to ${model} after errors.`);
+      for (let attempt = 1; attempt <= MAX_TRIES_PER_MODEL; attempt++) {
+        if (req.signal?.aborted) throw aborted();
+        req.onAttempt?.({
+          agentId: req.agent.id, agentLabel: req.agent.label,
+          model, attempt, modelIndex: mi, startedAt: now(),
+        });
         try {
           return await callOnce(model, req);
         } catch (err) {
-          lastError = err instanceof Error ? err : new Error(String(err));
-          if (err instanceof DailyLimitError) {
-            opts.onWaiting?.(err.resetAt);
+          lastError = err instanceof ModelError ? err
+            : new ModelError(String(err), "network");
+          if (lastError.kind === "aborted") throw lastError;
+          req.onFailure?.({
+            agentId: req.agent.id, agentLabel: req.agent.label,
+            model, attempt, status: lastError.status,
+            kind: lastError.kind, message: lastError.message,
+          });
+          // These will not fix themselves by retrying the same way.
+          if (["auth", "privacy", "daily"].includes(lastError.kind)) throw lastError;
+          const moreTries = attempt < MAX_TRIES_PER_MODEL;
+          const moreModels = mi < chain.length - 1;
+          if (moreTries || moreModels) {
+            const delay = Math.min(15000, 3000 * 2 ** (attempt - 1));
             opts.onNotice?.(
-              `Daily free limit reached. Waiting until ${err.resetAt.toLocaleString()} ` +
-              `(your local time), then continuing if this page stays open.`);
-            await sleep(Math.max(0, err.resetAt.getTime() - now()) + 5000);
-            continue;
+              `${req.agent.label}: attempt ${attempt} on ${model} failed` +
+              `${lastError.status ? ` (error ${lastError.status})` : ""}. ` +
+              `${moreTries ? `Retrying in ${Math.round(delay / 1000)}s.` : "Trying another model."}`);
+            if (moreTries) await abortableSleep(delay, req.signal, opts.sleep);
           }
-          const status = (err as Error & { status?: number }).status;
-          const retryable = status === undefined || status === 429 || status >= 500;
-          if (!retryable) throw lastError;
-          if (attempt < maxRetries) await sleep(Math.min(60000, 4000 * 2 ** attempt));
         }
       }
     }
     throw lastError;
   }
 
-  // Serialise: never two calls at once, spacing holds across roles.
   return (req) => {
     const run = queue.then(() => callWithRetry(req));
     queue = run.catch(() => undefined);
     return run;
   };
+}
+
+export interface TestResult {
+  ok: boolean; model: string; status: number | null;
+  message: string; kind: string;
+}
+
+/** One tiny request so the user can check key + model before a trial. */
+export async function testConnection(
+  apiKey: string, model: string,
+  opts: { fetchFn?: FetchFn; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<TestResult> {
+  if (model === MOCK_MODEL)
+    return { ok: true, model, status: null, kind: "mock",
+      message: "Mock model: works offline, no key needed." };
+  if (!apiKey.trim())
+    return { ok: false, model, status: null, kind: "auth",
+      message: "Paste your OpenRouter key first." };
+  const fetchFn = opts.fetchFn ?? fetch;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true; ctrl.abort();
+  }, opts.timeoutMs ?? HARD_TIMEOUT_MS);
+  const onAbort = () => ctrl.abort();
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const res = await fetchFn(`${API}/chat/completions`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: "Reply with the single word: ready" }],
+        max_tokens: 10,
+        reasoning: { effort: "low", exclude: true },
+        provider: { data_collection: "deny" },
+      }),
+    });
+    const bodyText = await res.text();
+    if (!res.ok) {
+      let msg = bodyText.slice(0, 300);
+      try {
+        msg = (JSON.parse(bodyText) as { error?: { message?: string } })
+          .error?.message ?? msg;
+      } catch { /* keep raw */ }
+      const e = plainHttpMessage(res.status, msg, model);
+      return { ok: false, model, status: res.status, kind: e.kind, message: e.message };
+    }
+    const data = JSON.parse(bodyText) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    const reply = cleanReply(data.choices?.[0]?.message?.content ?? "");
+    return reply
+      ? { ok: true, model, status: res.status, kind: "ok",
+          message: `Connected. ${model} replied: "${reply.slice(0, 80)}"` }
+      : { ok: false, model, status: res.status, kind: "empty",
+          message: `${model} answered with an empty reply. Try another model.` };
+  } catch (err) {
+    return { ok: false, model, status: null,
+      kind: timedOut ? "timeout" : "network",
+      message: timedOut
+        ? `${model} did not finish within ${Math.round((opts.timeoutMs ?? HARD_TIMEOUT_MS) / 1000)} seconds.`
+        : `Could not reach OpenRouter: ${err instanceof Error ? err.message : String(err)}` };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onAbort);
+  }
 }

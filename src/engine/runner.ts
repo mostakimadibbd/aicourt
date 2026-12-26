@@ -11,6 +11,13 @@
 //    every turn (onTurn callback).
 
 import { buildMessages } from "./messages";
+import { ModelError, isAbortError } from "./openrouter";
+import type { AttemptInfo, FailureInfo } from "./types";
+
+export interface ProgressInfo {
+  agentId: string; agentLabel: string; kind: string;
+  privateConsultation: boolean; startedAt: number;
+}
 import { buildPlan, questioningSteps } from "./plan";
 import type {
   Agent,
@@ -39,6 +46,12 @@ export class TrialRunner {
   private readonly caseData: CaseData;
   private readonly model: ModelFn;
   private readonly onTurn: ((state: TrialState) => void) | undefined;
+  private readonly onProgress: ((info: ProgressInfo) => void) | undefined;
+  private readonly onAttempt: ((info: AttemptInfo) => void) | undefined;
+  private readonly onFailure: ((info: FailureInfo) => void) | undefined;
+  private controller: AbortController | null = null;
+  /** Set by UI only after explicit user choice; consumed by next call. */
+  privacyRelaxedOnce = false;
   private running: Promise<TrialState> | null = null;
   private turnInFlight = false;
   private pauseRequested = false;
@@ -54,11 +67,17 @@ export class TrialRunner {
     options: {
       state?: TrialState;
       onTurn?: (state: TrialState) => void;
+      onProgress?: (info: ProgressInfo) => void;
+      onAttempt?: (info: AttemptInfo) => void;
+      onFailure?: (info: FailureInfo) => void;
     } = {},
   ) {
     this.caseData = caseData;
     this.model = model;
     this.onTurn = options.onTurn;
+    this.onProgress = options.onProgress;
+    this.onAttempt = options.onAttempt;
+    this.onFailure = options.onFailure;
     this.state = options.state ?? {
       status: "ready",
       settings,
@@ -86,8 +105,10 @@ export class TrialRunner {
       .join("\n");
   }
 
+  /** Pause now: aborts the in-flight request and any wait. */
   pause(): void {
     this.pauseRequested = true;
+    this.controller?.abort();
   }
 
   /** Run until the verdict (or pause/error). Safe to call twice. */
@@ -142,12 +163,52 @@ export class TrialRunner {
       this.onTurn?.(this.state);
       return this.state.status !== "completed";
     } catch (err) {
+      if (isAbortError(err) || this.pauseRequested) {
+        // Pointer not advanced: Resume retries this same turn.
+        this.state.status = "paused";
+        this.state.error = null;
+        this.onTurn?.(this.state);
+        return false;
+      }
       this.state.status = "error";
       this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.errorKind = err instanceof ModelError ? err.kind : null;
+      this.state.errorStatus = err instanceof ModelError ? err.status : null;
       this.onTurn?.(this.state);
       return false;
     } finally {
       this.turnInFlight = false;
+    }
+  }
+
+  private async callModel(
+    agent: Agent, step: PlanStep, task: string,
+  ): Promise<string> {
+    const messages = buildMessages({
+      agent,
+      publicRecord: this.publicRecordText(),
+      privateChat: this.state.privateChat,
+      task,
+    });
+    this.controller = new AbortController();
+    let attempts = 0;
+    try {
+      const reply = await this.model({
+        agent, step, messages,
+        signal: this.controller.signal,
+        privacyRelaxed: this.privacyRelaxedOnce,
+        onAttempt: (info) => {
+          attempts++;
+          this.state.callsUsed++; // count every attempt
+          this.onAttempt?.(info);
+        },
+        onFailure: (info) => this.onFailure?.(info),
+      });
+      if (attempts === 0) this.state.callsUsed++; // mock model
+      return reply.trim();
+    } finally {
+      this.privacyRelaxedOnce = false;
+      this.controller = null;
     }
   }
 
@@ -183,15 +244,26 @@ export class TrialRunner {
       return;
     }
     const agent = this.agent(step.agentId);
-    const messages = buildMessages({
-      agent,
-      publicRecord: this.publicRecordText(),
-      privateChat: this.state.privateChat,
-      task: step.instruction ?? "",
+    this.state.errorAgentId = agent.id;
+    this.onProgress?.({
+      agentId: agent.id, agentLabel: agent.label, kind: step.kind,
+      privateConsultation: step.kind === "private", startedAt: Date.now(),
     });
-    this.state.callsUsed++;
-    const reply = (await this.model({ agent, step, messages })).trim();
+    let reply = await this.callModel(agent, step, step.instruction ?? "");
     if (!reply) throw new Error(`${agent.label} returned an empty reply.`);
+    // A verdict outside the verdict step must not enter the record.
+    if (step.kind !== "verdict" && /verdict\s*:/i.test(reply)) {
+      reply = await this.callModel(agent, step,
+        `${step.instruction ?? ""}\n\nIMPORTANT: Do not give a verdict, ` +
+        `confidence, or final decision yet. The trial is not finished. ` +
+        `Only do the task above.`);
+      if (/verdict\s*:/i.test(reply)) {
+        reply = reply.split("\n")
+          .filter((l) => !/^\s*(verdict|confidence)\s*:/i.test(l))
+          .join("\n").trim() ||
+          "I have nothing to add at this stage.";
+      }
+    }
 
     switch (step.kind) {
       case "private":

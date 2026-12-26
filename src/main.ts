@@ -7,8 +7,10 @@ import { estimateCalls, estimateDays } from "./engine/plan";
 import { TrialRunner, createMockModel } from "./engine/runner";
 import {
   DEFAULT_MODEL, MOCK_MODEL, createOpenRouterModel, listFreeModels,
-  type FreeModel,
+  testConnection, type FreeModel,
 } from "./engine/openrouter";
+import type { AttemptInfo, FailureInfo } from "./engine/types";
+import type { ProgressInfo } from "./engine/runner";
 import {
   deleteTrial, exportTrialJson, importTrialJson, listTrials, saveTrial,
   withTrialLock, type SavedTrial,
@@ -30,6 +32,9 @@ let trialId = "";
 let marks: Record<string, boolean> = {};
 let notices: string[] = [];
 let running = false;
+let activity: { label: string; model: string; attempt: number;
+  startedAt: number; privateConsultation: boolean } | null = null;
+let activityTimer: number | undefined;
 
 document.body.innerHTML = `
 <main>
@@ -87,6 +92,9 @@ Recall witnesses</pre>
       <button class="quiet" id="saveKey">Save key</button>
       <button class="quiet" id="forgetKey">Forget key</button>
     </div>
+    <div class="row">
+      <button class="quiet" id="testConn">Test connection</button>
+    </div>
     <p class="small" id="keyMsg" role="status"></p>
     <h2>Trial setup</h2>
     <div id="setup"><p class="muted">Load a case first.</p></div>
@@ -94,7 +102,9 @@ Recall witnesses</pre>
   </section>
   <section id="screen-court" hidden>
     <div class="topbar" id="topbar"><span>No trial yet.</span></div>
+    <div id="activity" role="status" aria-live="polite"></div>
     <div id="courtMsg" role="status"></div>
+    <div id="errorPanel"></div>
     <div class="transcript" id="transcript" aria-live="polite"></div>
     <button class="quiet jump" id="jump" hidden>Jump to latest</button>
     <div class="controls"><div class="inner">
@@ -259,18 +269,58 @@ function renderSetup() {
 
 function modelFn(): ModelFn {
   const mock = createMockModel();
-  const needsReal = Object.values(models).some((m) => m !== MOCK_MODEL);
-  if (!needsReal) return mock;
-  const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
-  if (!key) throw new Error("Paste your OpenRouter key first, or set every role to Mock.");
-  const real = createOpenRouterModel({
-    apiKey: key, models,
-    fallbacks: [DEFAULT_MODEL,
-      ...freeModels.map((m) => m.id).filter((id) => id.endsWith(":free"))].slice(0, 5),
-    onNotice: (m) => { notices.push(m); renderCourt(); },
-  });
-  return (req) => (models[req.agent.id] === MOCK_MODEL ? mock(req) : real(req));
+  let real: ModelFn | null = null;
+  return (req) => {
+    if (models[req.agent.id] === MOCK_MODEL) return mock(req);
+    if (!real) {
+      const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
+      if (!key) throw new Error("Paste your OpenRouter key first, or set every role to Mock.");
+      real = createOpenRouterModel({
+        apiKey: key, models,
+        fallbacks: [DEFAULT_MODEL,
+          ...freeModels.map((m) => m.id).filter((id) => id.endsWith(":free"))],
+        onNotice: (m) => { notices.push(m); renderCourt(); },
+      });
+    }
+    return real(req);
+  };
 }
+
+function renderActivity() {
+  const el = document.getElementById("activity");
+  if (!el) return;
+  if (!activity || !running) { el.innerHTML = ""; return; }
+  const secs = Math.max(0, Math.floor((Date.now() - activity.startedAt) / 1000));
+  el.innerHTML = activity.privateConsultation
+    ? `<p class="notice">Private consultation in progress — ${esc(activity.label)} ` +
+      `(${esc(activity.model)}, attempt ${activity.attempt}) · ${secs}s waiting. ` +
+      `Its text is never shown.</p>`
+    : `<p class="notice">Working: ${esc(activity.label)} is speaking via ` +
+      `${esc(activity.model)}, attempt ${activity.attempt} · ${secs}s waiting…</p>`;
+}
+function startActivityTimer() {
+  window.clearInterval(activityTimer);
+  activityTimer = window.setInterval(renderActivity, 500);
+}
+const runnerCallbacks = {
+  onProgress: (info: ProgressInfo) => {
+    activity = { label: info.agentLabel, model: models[info.agentId] ?? DEFAULT_MODEL,
+      attempt: 1, startedAt: info.startedAt,
+      privateConsultation: info.privateConsultation };
+    renderActivity(); renderCourt();
+  },
+  onAttempt: (info: AttemptInfo) => {
+    activity = { label: info.agentLabel, model: info.model,
+      attempt: info.attempt, startedAt: info.startedAt,
+      privateConsultation: activity?.privateConsultation ?? false };
+    renderActivity(); renderCourt();
+  },
+  onFailure: (info: FailureInfo) => {
+    notices.push(`${info.agentLabel} — ${info.model}, attempt ${info.attempt} failed` +
+      `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`);
+    renderCourt();
+  },
+};
 
 async function persist() {
   if (!caseData || !runner) return;
@@ -285,13 +335,15 @@ async function begin(saved?: SavedTrial) {
       trialId = saved.id;
       setCase(caseData); models = saved.models;
       runner = new TrialRunner(caseData, saved.settings, modelFn(),
-        { state: saved.state, onTurn: () => { void persist(); renderCourt(); } });
+        { state: saved.state, ...runnerCallbacks,
+          onTurn: () => { void persist(); renderCourt(); } });
     } else {
       if (!caseData) return;
       trialId = `trial-${Date.now()}`;
       marks = {}; notices = [];
       runner = new TrialRunner(caseData, settings(), modelFn(),
-        { onTurn: () => { void persist(); renderCourt(); } });
+        { ...runnerCallbacks,
+          onTurn: () => { void persist(); renderCourt(); } });
       await persist();
     }
     showScreen("court");
@@ -303,18 +355,32 @@ async function begin(saved?: SavedTrial) {
   }
 }
 
-$("startPause").onclick = async () => {
-  if (!runner) return;
-  if (running) { runner.pause(); return; }
+async function runTrial() {
+  if (!runner || running) return;
   if (runner.state.status === "error") runner.state.status = "paused";
-  running = true; renderCourt();
+  running = true; startActivityTimer(); renderCourt(); renderActivity();
   try {
     await withTrialLock(async () => { await runner!.run(); });
   } finally {
-    running = false;
-    await persist(); renderCourt(); void renderSaved();
+    running = false; activity = null;
+    window.clearInterval(activityTimer);
+    await persist(); renderCourt(); renderActivity(); void renderSaved();
     if (runner.state.status === "completed") { renderVerdict(); showScreen("verdict"); }
   }
+}
+$("startPause").onclick = () => {
+  if (!runner) return;
+  if (running) { runner.pause(); return; } // aborts request/waits now
+  void runTrial();
+};
+$("testConn").onclick = async () => {
+  const sel = document.getElementById("allModels") as HTMLSelectElement | null;
+  const model = sel?.value ?? DEFAULT_MODEL;
+  const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
+  $("keyMsg").textContent = `Testing ${model}…`;
+  const r = await testConnection(key, model);
+  $("keyMsg").textContent =
+    `${r.ok ? "OK" : "Failed"}${r.status ? ` (error ${r.status})` : ""}: ${r.message}`;
 };
 
 function nearBottom() {
@@ -331,11 +397,40 @@ function renderCourt() {
   $("topbar").innerHTML =
     `<span><b>${esc(caseData.name)}</b></span>
      <span>Day ${last?.day ?? 1} of ${caseData.days.length}</span>
-     <span>${running ? "Speaking: " + esc(last?.label ?? "…") : esc(st.status)}</span>
+     <span>${running && activity ? "Speaking: " + esc(activity.label) : esc(st.status)}</span>
      <span>${st.turns.length} turns · ${st.callsUsed} calls</span>`;
   $("courtMsg").innerHTML =
-    notices.map((n) => `<p class="notice">${esc(n)}</p>`).join("") +
-    (st.error ? `<p class="error">${esc(st.error)} Press Resume to try again.</p>` : "");
+    notices.slice(-6).map((n) => `<p class="notice">${esc(n)}</p>`).join("");
+  const panel = $("errorPanel");
+  if (st.error && !running) {
+    const agentId = st.errorAgentId ?? "";
+    const agent = caseData.agents.find((a) => a.id === agentId);
+    panel.innerHTML = `
+      <p class="error">${esc(st.error)}</p>
+      <div class="row">
+        <button id="retryTurn">Retry this turn</button>
+        ${st.errorKind === "privacy"
+          ? `<button class="quiet" id="privacyRetry">Retry without privacy rule (this turn only)</button>` : ""}
+      </div>
+      <label>Change model${agent ? ` for ${esc(agent.label)}` : ""}
+        <select id="changeModel">${freeModels.map((m) =>
+          `<option value="${esc(m.id)}" ${m.id === models[agentId] ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
+        </select></label>
+      <button class="quiet" id="applyModel">Use this model and retry</button>`;
+    $("retryTurn").onclick = () => void runTrial();
+    const pr = document.getElementById("privacyRetry");
+    if (pr) pr.onclick = () => {
+      if (runner) runner.privacyRelaxedOnce = true;
+      notices.push("You chose to retry this one turn without the privacy rule. It stays on for every other turn.");
+      void runTrial();
+    };
+    $("applyModel").onclick = () => {
+      const v = ($("changeModel") as HTMLSelectElement).value;
+      if (agentId) models[agentId] = v;
+      notices.push(`Model changed to ${v}. Retrying this turn.`);
+      void runTrial();
+    };
+  } else panel.innerHTML = "";
   const stick = nearBottom();
   let day = 0;
   $("transcript").innerHTML = st.turns.map((t) => {
