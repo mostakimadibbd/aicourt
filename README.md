@@ -55,7 +55,8 @@ SQLite storage.
 
 ## Deploy to Vercel
 
-This repo is Vercel-ready (`vercel.json` + `api/index.py`).
+This repo is Vercel-ready (`vercel.json`; Vercel's FastAPI preset finds
+`app/main.py` and routes everything to it — do not add rewrites).
 
 1. Import the GitHub repo in Vercel (Framework Preset: **Other**).
 2. In **Settings → Environment Variables**, add:
