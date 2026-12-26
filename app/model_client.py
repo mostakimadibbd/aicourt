@@ -92,7 +92,9 @@ def _mock_reply(messages: list[dict]) -> str:
     turn_no = user.count("[")
     pick = lambda options: options[turn_no % len(options)]
     if "argument round" in low or "final rebuttal" in low:
-        if "guilty" in low:
+        if "innocent" in low or "defense" in system.lower().split("your role")[-1][:80]:
+            pass
+        if "guilty" in low and "innocent" not in low:
             return pick([
                 "The evidence points one way: the timeline, the access, and the contradictions in the account all fit guilt, and no innocent explanation fits all three together.",
                 "Look at what the investigation actually proved, item by item — each exhibit removes one innocent possibility until only one account remains standing.",
