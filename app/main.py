@@ -37,8 +37,8 @@ def is_owner(x_access_code: str | None) -> bool:
     (sent per request in X-OpenRouter-Key, never stored or logged),
     or use the mock model. Nobody can spend the owner's quota.
     """
-    required = os.environ.get("AICOURT_ACCESS_CODE")
-    return bool(required) and x_access_code == required
+    required = (os.environ.get("AICOURT_ACCESS_CODE") or "").strip()
+    return bool(required) and (x_access_code or "").strip() == required
 
 
 def case_preview(case_id: str, case: Case) -> dict:
