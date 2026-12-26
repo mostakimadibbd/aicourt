@@ -77,6 +77,30 @@ def health():
     }
 
 
+@app.post("/api/debug/model")
+def debug_model(x_access_code: str = Header(default="")):
+    """Owner-only: what does openrouter/free actually return? (no text shown)"""
+    if not is_owner(x_access_code):
+        raise HTTPException(403, "Owner only.")
+    import httpx
+    key = os.environ.get("OPENROUTER_API_KEY", "")
+    resp = httpx.post("https://openrouter.ai/api/v1/chat/completions",
+                      headers={"Authorization": f"Bearer {key}"},
+                      json={"model": "openrouter/free",
+                            "messages": [{"role": "user", "content": "Say hello in one sentence."}],
+                            "max_tokens": 900,
+                            "provider": {"data_collection": "deny"}}, timeout=25)
+    data = resp.json()
+    choice = (data.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    return {"status": resp.status_code, "model": data.get("model"),
+            "finish_reason": choice.get("finish_reason"),
+            "message_keys": sorted(message.keys()),
+            "content_len": len(message.get("content") or ""),
+            "reasoning_len": len(str(message.get("reasoning") or "")),
+            "error": data.get("error")}
+
+
 @app.get("/api/models")
 def models(x_access_code: str | None = Header(None),
            x_openrouter_key: str | None = Header(None)):
