@@ -9,6 +9,16 @@
 
 import type { CaseData, TrialState } from "./types";
 
+export const EXPORT_FORMATS = [
+  { id: "pdf", label: "PDF" },
+  { id: "docx", label: "Word (.docx)" },
+  { id: "html", label: "HTML" },
+  { id: "md", label: "Markdown" },
+  { id: "txt", label: "Plain text" },
+  { id: "json", label: "JSON" },
+] as const;
+export type ExportFormat = typeof EXPORT_FORMATS[number]["id"];
+
 export interface ReportOptions {
   includePrivate?: boolean;
   models?: Record<string, string>;

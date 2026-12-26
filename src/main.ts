@@ -22,7 +22,7 @@ import {
 } from "./engine/storage";
 import { SAMPLE_FILES } from "./sampleCase";
 import {
-  buildReport, reportToDocx, reportToHtml, reportToJson,
+  EXPORT_FORMATS, buildReport, reportToDocx, reportToHtml, reportToJson,
   reportToMarkdown, reportToText,
 } from "./engine/report";
 import type { CaseData, ModelFn, TrialSettings, TrialState } from "./engine/types";
@@ -502,6 +502,7 @@ async function begin(saved?: SavedTrial) {
     showScreen("court");
     renderCourt();
     if (runner.state.status === "completed") { renderVerdict(); showScreen("verdict"); }
+    else void runTrial(); // Begin starts the courtroom at once
   } catch (e) {
     $("caseMsg").innerHTML =
       `<p class="error">${esc(e instanceof Error ? e.message : String(e))}</p>`;
@@ -509,20 +510,38 @@ async function begin(saved?: SavedTrial) {
 }
 
 async function runTrial() {
-  if (!runner || running) return;
+  if (!runner) {
+    notices.push("No trial is loaded yet. Load a case and press Begin the trial.");
+    renderCourt(); return;
+  }
+  if (running) return;
   if (runner.state.status === "error") runner.state.status = "paused";
   running = true; startActivityTimer(); renderCourt(); renderActivity();
   try {
-    await withTrialLock(async () => { await runner!.run(); });
+    await withTrialLock(async () => { await runner!.run(); }, {
+      onBusy: () => {
+        notices.push("Another tab is running this trial. Waiting a moment; " +
+          "if it does not free up, this tab will continue on its own.");
+        renderCourt();
+      },
+    });
+  } catch (e) {
+    notices.push(`The trial could not run: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     running = false; activity = null;
     window.clearInterval(activityTimer);
-    await persist(); renderCourt(); renderActivity(); void renderSaved();
+    try { await persist(); } catch { /* saving must not hide the trial */ }
+    renderCourt(); renderActivity(); void renderSaved();
     if (runner.state.status === "completed") { renderVerdict(); showScreen("verdict"); }
   }
 }
 $("startPause").onclick = () => {
-  if (!runner) return;
+  if (!runner) {
+    $("courtMsg").innerHTML =
+      `<p class="error">No trial is loaded yet. Go to Case, load a case, ` +
+      `then press Begin the trial.</p>`;
+    return;
+  }
   if (running) { runner.pause(); return; } // aborts request/waits now
   void runTrial();
 };
@@ -631,39 +650,44 @@ $("sheetClose").onclick = closeSheet;
 $("scrim").onclick = closeSheet;
 
 $("download").onclick = () => {
-  if (!runner || !caseData) return;
-  const st = runner.state;
-  let text = `${caseData.name}\n${"=".repeat(caseData.name.length)}\n\n` +
-    st.turns.map((t) => `[${t.seq}] Day ${t.day} — ${t.label} (${t.kind}):\n${t.text}`).join("\n\n");
-  if (st.status === "completed") {
-    text += `\n\nTHE TRUTH (revealed after the verdict)\n` +
-      caseData.truthFiles.map((f) => f.text).join("\n\n");
+  if (!runner || !caseData) {
+    $("courtMsg").innerHTML =
+      `<p class="error">No trial yet — nothing to export.</p>`;
+    return;
   }
-  download(URL.createObjectURL(new Blob([text], { type: "text/plain" })), "transcript.txt");
+  const chooser = document.getElementById("courtChooser");
+  const btn = document.getElementById("courtExportBtn");
+  if (chooser) { chooser.hidden = false; btn?.setAttribute("aria-expanded", "true"); }
+  document.getElementById("exportCourt")?.scrollIntoView({ behavior: "smooth" });
 };
 
 
 function exportPanelHtml(idPrefix: string): string {
   const done = runner?.state.status === "completed";
   return `<div class="export-box">
-    <h3>Export report</h3>
-    <div class="row">
-      <button class="quiet" data-export="${idPrefix}:pdf">Export PDF</button>
-      <button class="quiet" data-export="${idPrefix}:docx">Word (.docx)</button>
-      <button class="quiet" data-export="${idPrefix}:html">HTML</button>
-      <button class="quiet" data-export="${idPrefix}:md">Markdown</button>
-      <button class="quiet" data-export="${idPrefix}:txt">Plain text</button>
-      <button class="quiet" data-export="${idPrefix}:json">JSON</button>
+    <button id="${idPrefix}ExportBtn" aria-expanded="false">Export transcript</button>
+    <div id="${idPrefix}Chooser" hidden>
+      <p class="small"><b>Which format do you want?</b></p>
+      <div class="row">
+        ${EXPORT_FORMATS.map((f) =>
+          `<button class="quiet" data-export="${idPrefix}:${f.id}">${f.label}</button>`).join("")}
+      </div>
+      <label class="check"><input type="checkbox" id="${idPrefix}Private" ${done ? "" : "disabled"}>
+        <span>Include private Defense–Accused chat and private files
+        ${done ? "(off by default)" : "— available only after the verdict"}</span></label>
+      ${done ? "" : `<p class="small muted">A report made now is marked
+        “Trial in progress” and contains no truth.</p>`}
     </div>
-    <label class="check"><input type="checkbox" id="${idPrefix}Private" ${done ? "" : "disabled"}>
-      <span>Include private Defense–Accused chat and private files
-      ${done ? "(off by default)" : "— available only after the verdict"}</span></label>
-    ${done ? "" : `<p class="small muted">A report made now is marked
-      “Trial in progress” and contains no truth.</p>`}
     <p class="small" id="${idPrefix}ExportMsg" role="status"></p>
   </div>`;
 }
 function wireExport(idPrefix: string) {
+  const btn = document.getElementById(`${idPrefix}ExportBtn`);
+  const chooser = document.getElementById(`${idPrefix}Chooser`);
+  if (btn && chooser) btn.onclick = () => {
+    chooser.hidden = !chooser.hidden;
+    btn.setAttribute("aria-expanded", String(!chooser.hidden));
+  };
   document.querySelectorAll<HTMLButtonElement>(`[data-export^="${idPrefix}:"]`)
     .forEach((b) => b.onclick = () => void doExport(idPrefix, b.dataset.export!.split(":")[1]!));
 }

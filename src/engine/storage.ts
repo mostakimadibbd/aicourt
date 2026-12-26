@@ -62,10 +62,45 @@ export function importTrialJson(json: string): SavedTrial {
 
 /**
  * Run fn holding a cross-tab lock, so two tabs never take turns at
- * once. Falls back to running directly where Web Locks is missing.
+ * once. Never hangs silently: if another tab holds the lock, onBusy
+ * fires at once, we wait up to timeoutMs, then fall back to running
+ * with the caller's in-tab guard (still never two turns in one tab).
+ * Falls back to running directly where Web Locks is missing.
  */
-export async function withTrialLock<T>(fn: () => Promise<T>): Promise<T> {
-  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+export interface TrialLockOptions {
+  timeoutMs?: number;
+  onBusy?: () => void;
+  locks?: { request: (...args: never[]) => Promise<unknown> } | null;
+}
+export async function withTrialLock<T>(
+  fn: () => Promise<T>, opts: TrialLockOptions = {},
+): Promise<T> {
+  const locks = opts.locks !== undefined ? opts.locks
+    : (globalThis.navigator as Navigator | undefined)?.locks;
   if (!locks) return fn();
-  return locks.request("aicourt-trial-run", fn);
+  const timeoutMs = opts.timeoutMs ?? 2000;
+  try {
+    let ran = false;
+    const first = await (locks.request as Function)(
+      "aicourt-trial-run", { mode: "exclusive", ifAvailable: true },
+      async (lock: unknown) => {
+        if (!lock) return null;
+        ran = true;
+        return fn();
+      });
+    if (ran) return first as T;
+    // Another tab holds it: say so, wait briefly, then fall back.
+    opts.onBusy?.();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await (locks.request as Function)(
+        "aicourt-trial-run", { mode: "exclusive", signal: ctrl.signal },
+        async () => fn()) as T;
+    } catch {
+      return fn(); // in-tab guard in caller prevents double turns here
+    } finally { clearTimeout(timer); }
+  } catch {
+    return fn();
+  }
 }
