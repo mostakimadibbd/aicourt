@@ -1,0 +1,316 @@
+// The Clerk's plan: the fixed order of the trial, built in code.
+// The AI never decides what happens next; it only speaks its turn.
+//
+// Order: public record -> per day: releases, (Day 1: charge, private
+// Defense-Accused consultation, openings), questioning of everyone
+// named in that day's "Hear ..." line (examination, then
+// cross-examination), recall choices on the recall day, and on the
+// last day: accused may speak, private consultation, closings, verdict.
+
+import type { Agent, CaseData, PlanStep, TrialSettings } from "./types";
+
+export function questionsPerSide(settings: TrialSettings): number {
+  return settings.mode === "short" ? 1 : 6;
+}
+
+function step(partial: Partial<PlanStep> & Pick<PlanStep, "kind" | "day">): PlanStep {
+  return {
+    agentId: null,
+    targetId: null,
+    text: null,
+    instruction: null,
+    groupId: null,
+    cycleId: null,
+    ...partial,
+  };
+}
+
+function agentById(caseData: CaseData, id: string): Agent {
+  const agent = caseData.agents.find((a) => a.id === id);
+  if (!agent) throw new Error(`Unknown agent id in plan: ${id}`);
+  return agent;
+}
+
+/** Questioning steps for one person, one side (examination or cross). */
+export function questioningSteps(
+  caseData: CaseData,
+  settings: TrialSettings,
+  day: number,
+  targetId: string,
+  questionerId: string,
+  phase: "examination" | "cross-examination" | "recall",
+): PlanStep[] {
+  const target = agentById(caseData, targetId);
+  const questioner = agentById(caseData, questionerId);
+  const otherSideId = questionerId === "prosecutor" ? "defense" : "prosecutor";
+  const total = questionsPerSide(settings);
+  const groupId = `d${day}:${phase}:${targetId}:${questionerId}`;
+  const steps: PlanStep[] = [];
+
+  for (let i = 1; i <= total; i++) {
+    const cycleId = `${groupId}:${i}`;
+    steps.push(
+      step({
+        kind: "question",
+        day,
+        agentId: questionerId,
+        targetId,
+        groupId,
+        cycleId,
+        instruction:
+          `${phase === "cross-examination" ? "Cross-examine" : "Question"} ${target.label} ` +
+          `(question ${i} of up to ${total}). Ask one question only, based on the public ` +
+          `record and your private file. If you have no more questions, reply exactly: PASS`,
+      }),
+    );
+    if (settings.objections) {
+      steps.push(
+        step({
+          kind: "objection",
+          day,
+          agentId: otherSideId,
+          targetId,
+          groupId,
+          cycleId,
+          instruction:
+            `The ${questioner.label} just asked ${target.label} a question. Object only if it ` +
+            `is leading, hearsay, speculation or irrelevant: reply "Objection: <ground>" with ` +
+            `one short reason. Otherwise reply exactly: NO OBJECTION`,
+        }),
+      );
+      steps.push(
+        step({
+          kind: "ruling",
+          day,
+          agentId: "judge",
+          targetId,
+          groupId,
+          cycleId,
+          instruction:
+            `Rule on the objection just made. Reply starting with SUSTAINED (the question ` +
+            `must not be answered) or OVERRULED (it must be answered), with one short reason.`,
+        }),
+      );
+    }
+    steps.push(
+      step({
+        kind: "answer",
+        day,
+        agentId: targetId,
+        targetId: questionerId,
+        groupId,
+        cycleId,
+        instruction:
+          `Answer the last question asked of you, truthfully from your private file and ` +
+          `the public record. If you do not know, say so. Do not volunteer more.`,
+      }),
+    );
+  }
+  return steps;
+}
+
+function hearingSteps(
+  caseData: CaseData,
+  settings: TrialSettings,
+  day: number,
+  targetId: string,
+): PlanStep[] {
+  const target = agentById(caseData, targetId);
+  // Normally the Prosecutor examines and the Defense cross-examines.
+  // If a lawyer is the person heard, the other side examines.
+  const examiner = targetId === "prosecutor" ? "defense" : "prosecutor";
+  const cross = examiner === "prosecutor" ? "defense" : "prosecutor";
+  const steps = [
+    ...questioningSteps(caseData, settings, day, targetId, examiner, "examination"),
+    ...questioningSteps(caseData, settings, day, targetId, cross, "cross-examination"),
+  ];
+  if (settings.judgeQuestions) {
+    const groupId = `d${day}:judge:${targetId}`;
+    steps.push(
+      step({
+        kind: "judge_question",
+        day,
+        agentId: "judge",
+        targetId,
+        groupId,
+        cycleId: `${groupId}:1`,
+        instruction:
+          `Ask ${target.label} one short clarifying question about evidence already in ` +
+          `the public record, or reply exactly: PASS`,
+      }),
+      step({
+        kind: "answer",
+        day,
+        agentId: targetId,
+        targetId: "judge",
+        groupId,
+        cycleId: `${groupId}:1`,
+        instruction: `Answer the Judge's question truthfully and briefly.`,
+      }),
+    );
+  }
+  return steps;
+}
+
+function privateConsult(day: number, when: string): PlanStep[] {
+  return [
+    step({
+      kind: "private",
+      day,
+      agentId: "defense",
+      targetId: "accused",
+      instruction:
+        `Private consultation ${when}. Only you and the Accused can see this. ` +
+        `Ask your client what you need to know and agree what may be said in court.`,
+    }),
+    step({
+      kind: "private",
+      day,
+      agentId: "accused",
+      targetId: "defense",
+      instruction:
+        `Private consultation ${when}. Only you and your Defense Lawyer can see this. ` +
+        `Answer your lawyer and say what may or may not be revealed in court.`,
+    }),
+  ];
+}
+
+export function buildPlan(caseData: CaseData, settings: TrialSettings): PlanStep[] {
+  const steps: PlanStep[] = [];
+  const lastDay = caseData.days[caseData.days.length - 1]?.number ?? 1;
+
+  steps.push(
+    step({ kind: "public_record", day: 1, text: caseData.publicRecordStart }),
+  );
+
+  for (const day of caseData.days) {
+    for (const release of day.releases) {
+      steps.push(step({ kind: "release", day: day.number, text: release }));
+    }
+
+    if (day.number === 1) {
+      steps.push(
+        step({
+          kind: "charge",
+          day: 1,
+          agentId: "judge",
+          instruction:
+            "Open the trial. Read the charge from the public record, confirm the plea, " +
+            "and remind the court that the accused is innocent unless guilt is proved " +
+            "beyond reasonable doubt.",
+        }),
+        ...privateConsult(1, "before the openings"),
+        step({
+          kind: "opening",
+          day: 1,
+          agentId: "prosecutor",
+          instruction:
+            "Give your opening statement: what you intend to prove, citing evidence IDs " +
+            "from the public record. Do not invent facts.",
+        }),
+        step({
+          kind: "opening",
+          day: 1,
+          agentId: "defense",
+          instruction:
+            "Give your opening statement: why the charge is not proved, pointing to gaps " +
+            "or weak evidence in the public record. Do not invent facts.",
+        }),
+      );
+    }
+
+    for (const targetId of day.hear) {
+      steps.push(...hearingSteps(caseData, settings, day.number, targetId));
+    }
+
+    if (day.recall) {
+      const witnesses = caseData.agents
+        .filter((a) => a.role === "witness")
+        .map((a) => `${a.id} (${a.label})`)
+        .join(", ");
+      for (const side of ["prosecutor", "defense"] as const) {
+        steps.push(
+          step({
+            kind: "recall_choice",
+            day: day.number,
+            agentId: side,
+            instruction:
+              `Recall: you may recall up to two witnesses for further questions. ` +
+              `Witnesses: ${witnesses}. Reply with the ids you recall (for example ` +
+              `"witness_1_maya"), or reply exactly: PASS`,
+          }),
+        );
+      }
+    }
+
+    if (day.number === lastDay) {
+      steps.push(
+        step({
+          kind: "accused_speech",
+          day: day.number,
+          agentId: "accused",
+          instruction:
+            "You may now speak in your own defence, or stay silent. To stay silent, " +
+            "reply exactly: PASS. Otherwise speak briefly and truthfully as your " +
+            "private file allows.",
+        }),
+        ...privateConsult(day.number, "before the closings"),
+        step({
+          kind: "closing",
+          day: day.number,
+          agentId: "prosecutor",
+          instruction:
+            "Give your closing argument. Use only evidence in the public record, cite " +
+            "evidence IDs, and answer the defense's strongest point. Do not invent facts.",
+        }),
+        step({
+          kind: "closing",
+          day: day.number,
+          agentId: "defense",
+          instruction:
+            "Give your closing argument. Use only evidence in the public record, cite " +
+            "evidence IDs, and show where reasonable doubt remains. Do not invent facts.",
+        }),
+        step({
+          kind: "verdict",
+          day: day.number,
+          agentId: "judge",
+          instruction:
+            "Give your verdict, deciding only from the public record. Use exactly this form:\n" +
+            "Verdict: Guilty\nor\nVerdict: Not guilty\n" +
+            "Key evidence (by ID): ...\nWeak points: ...\nConfidence: 0-100",
+        }),
+      );
+    }
+  }
+  return steps;
+}
+
+/**
+ * Upper bound on model calls, shown before Start. PASS replies and
+ * sustained objections reduce the real number; recall questioning is
+ * counted at its maximum (each side recalls two witnesses).
+ */
+export function estimateCalls(caseData: CaseData, settings: TrialSettings): number {
+  const plan = buildPlan(caseData, settings);
+  let calls = plan.filter((s) => s.agentId !== null).length;
+  if (caseData.recallDay !== null) {
+    const witnessCount = caseData.agents.filter((a) => a.role === "witness").length;
+    const recalledPerSide = Math.min(2, witnessCount);
+    const perRecall = questioningSteps(
+      caseData,
+      settings,
+      caseData.recallDay,
+      caseData.agents.find((a) => a.role === "witness")!.id,
+      "prosecutor",
+      "recall",
+    ).filter((s) => s.agentId !== null).length;
+    calls += 2 * recalledPerSide * perRecall;
+  }
+  return calls;
+}
+
+/** Estimated calendar days at the free daily limit (50 calls/day). */
+export function estimateDays(calls: number, perDay = 50): number {
+  return Math.max(1, Math.ceil(calls / perDay));
+}

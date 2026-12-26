@@ -1,173 +1,125 @@
-# ⚖️ AI Court
+# AI Court
 
 AI models play every role in a fictional trial — Judge, Prosecutor,
-Defense Lawyer, Accused, Complainant, Police Investigator and Witnesses.
-You upload **one case ZIP** and the app sets up everything automatically.
+Defense, Accused, victim, police and witnesses. You upload one case
+ZIP, press Start, and watch the trial until the verdict. Then the
+sealed truth is revealed and you mark the score sheet.
 
-**Secrecy is the core design:** each role gets its own API call containing
-only the common rules + its role prompt + its own private file + the
-public record. The Defense and Accused also share a private chat only
-they can see. The TRUTH file is never sent to any model; it is revealed
-to you only after the verdict, for scoring. Automated tests prove no
-agent receives another agent's private text.
+**No server. No database. No account.** The whole trial runs in your
+browser window. Saving is on-device browser storage only, so a trial
+resumes after you close the page. It runs free as a static site
+(for example on Vercel) and works on a phone. The trial only moves
+while the page is open.
 
-Stack: Python (FastAPI) backend, one HTML/JS page that works on a phone,
-SQLite storage.
+## Use it
 
-## Run it on your computer (beginner steps)
+1. Open the site.
+2. **Case** screen: drop your case ZIP (or use the sample case, or
+   download the template ZIP and fill it in).
+3. Paste your own free OpenRouter key (from openrouter.ai/keys), or
+   set every role to **Mock** to test offline with no key.
+4. Choose a free model per role (default `openrouter/free`), Short or
+   Full trial, and read the estimate: model calls, and about how many
+   days at the free limit.
+5. **Begin the trial**, then **Start**. It runs by itself to the
+   verdict. Pause any time; closing the page is safe — resume from
+   "Saved on this device".
+6. **Verdict** screen: verdict, the truth, score marking, past trials,
+   export the trial as a file, run the case again with other models.
 
-1. Install Python 3.11+ from https://www.python.org/downloads/
-   (on Windows, tick "Add Python to PATH").
-2. Download this project (green **Code** button → **Download ZIP** on
-   GitHub) and unzip it. Open a terminal in the folder.
-3. Create a virtual environment and install the packages:
+## Make a case ZIP
 
-   **Windows (PowerShell):**
-   ```powershell
-   py -m venv .venv
-   .venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
-   **Mac / Linux:**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-4. Get a free OpenRouter key at https://openrouter.ai/keys, copy
-   `.env.example` to `.env`, and put your key in it:
-   ```
-   OPENROUTER_API_KEY=sk-or-...
-   ```
-   (You can skip this and use the built-in **mock model** to test.)
-5. Start the app:
-   ```bash
-   uvicorn app.main:app --port 8000
-   ```
-6. Open http://localhost:8000 in your browser.
-   To use it on your phone on the same Wi-Fi, start with
-   `uvicorn app.main:app --host 0.0.0.0 --port 8000` and open
-   `http://<your-computer-IP>:8000` on the phone. Only do this on a
-   network you trust — see the safety notes below.
-7. Try the sample case: run `python make_sample_zip.py`, then upload
-   `sample-case.zip` on the page. Choose the mock model for a free,
-   instant test trial, or pick real `:free` models.
-
-## Deploy to Vercel
-
-This repo is Vercel-ready (`vercel.json`; Vercel's FastAPI preset finds
-`app/main.py` and routes everything to it — do not add rewrites).
-
-1. Import the GitHub repo in Vercel (Framework Preset: **Other**).
-2. In **Settings → Environment Variables**, add:
-   - `OPENROUTER_API_KEY` — your key (server-side only, never in the browser)
-   - `AICOURT_ACCESS_CODE` — your owner code. Visitors don't need it:
-     they bring their own OpenRouter key (kept in their browser tab,
-     never stored on the server) or use the mock model. Entering the
-     owner code unlocks your server key so you don't paste yours.
-     Nobody can spend your quota without the code.
-3. Deploy. Open the URL, enter your access code, upload a case ZIP.
-
-**Honest Vercel limits:** Vercel has no permanent disk, so SQLite lives
-in temporary storage (`/tmp`) and can reset on redeploy or after idle
-time. Trials save after every turn and can be resumed while the
-instance lives, but **download the transcript** as your permanent copy.
-For permanent repeat-trial history, run the app on your own computer.
-**Start** runs turn-by-turn from the page (each turn is one short
-request), so keep the tab open while it runs; **Pause**/**Next turn**
-and resuming later work the same everywhere.
-
-## How a trial works
-
-1. **Upload** the case ZIP → the app shows the file mapping. Unknown or
-   missing files stop with a clear error; nothing is guessed.
-   Case format: see [CASE_FORMAT.md](CASE_FORMAT.md).
-2. **Choose a model per role.** Default is `openrouter/free` (always
-   routes to an available free model); specific `:free` models and the
-   mock model are also available. One API key, shared by all roles,
-   kept on the server in `.env` / Vercel env vars — never in the
-   browser or logs.
-3. **Short trial** (1 question per side per witness) or **Full trial**
-   (up to 6). The page estimates the model calls before you start.
-4. **Start / Pause / Next turn.** The trial shows as a chat with day
-   labels. Order: charge → openings → witness questioning (per
-   `day_releases.txt`) → recall day → accused (optional) → closings →
-   verdict. Lawyers may say PASS.
-5. **After the verdict only**, the truth and score sheet open. Mark each
-   point Got it / Partial / Missed, and download the full transcript.
-6. **Run the same case again** with different models — the Past trials
-   table compares verdicts and scores.
-
-Role prompts are editable text files in `prompts/` (`common.txt`,
-`judge.txt`, `prosecutor.txt`, …). Restart the app after editing.
-
-## Free limits (checked against OpenRouter's docs, Dec 2026)
-
-Free (`:free`) models: **20 requests/minute** and **50 requests/day**,
-rising to **1,000/day** after buying $10 of credits in total. The daily
-count resets at midnight UTC, and failed attempts count too. The app
-queues calls one at a time, spaces them out, waits on rate limits,
-saves after every turn, and shows calls used today. A short trial
-usually fits in one day; a full trial may take two days on the free
-limit — just press Resume tomorrow.
-
-Privacy: requests ask OpenRouter to route only to providers that do
-not collect/train on data (`provider.data_collection: "deny"`), hidden
-model reasoning is excluded and never enters the record, and no option
-that logs or trains on prompts is enabled. Also check your OpenRouter
-account privacy settings. Still: use fictional cases, not real secrets.
-
-## Safety notes
-
-- The SQLite database (`data/aicourt.db` locally) contains private
-  files and the TRUTH in plain text. Never share or commit it
-  (`.gitignore` already excludes it and `.env`).
-- There is no user account system. On a public deployment set
-  `AICOURT_ACCESS_CODE` so only you can use the server key; visitors
-  use their own keys. Visitor keys pass through the server to
-  OpenRouter per request and are never stored or logged — still,
-  only enter your key on a deployment you trust.
-- This is a fictional simulation for research, not legal advice.
-
-## Tests
-
-```bash
-pip install pytest
-python -m pytest tests/ -q
+```
+my-case.zip
+  00_README.txt        PUBLIC RECORD: paragraph
+  prosecutor.txt
+  defense.txt
+  accused.txt
+  police.txt
+  complainant_1.txt    victim (add _2, _3... any number)
+  witness_1_doctor.txt (add more witnesses, any number)
+  day_releases.txt
+  TRUTH_answer.txt     sealed until the verdict
 ```
 
-Tests cover ZIP mapping/errors, secrecy (including capturing every
-request in a full mock trial), trial order/PASS/recall/private chat,
-resume, sealed truth, scoring and transcript download.
+- First line of each person file:
+  `Your name and role: Babul Rahman, victim` — then write only what
+  that person knows, their secret and their goal.
+- The Judge gets no file. Only the `PUBLIC RECORD:` paragraph of
+  `00_README.txt` enters court; the rest is shown only to you.
+- `day_releases.txt` controls the days:
 
-## Automatic trials, hosting, and the database
+```
+Day 1
+Public: The charge is read.
+Hear police
+Day 2
+Public: A new report is shown.
+Hear doctor, neighbor and Babul
+Day 3
+Public: Final day.
+Recall witnesses
+```
 
-Pressing **Start** runs the trial in a server-side background worker:
-it retries rate limits/timeouts/empty replies with growing delays,
-switches a stuck role to another free model (noted in the trial log),
-waits through the daily free limit (resets midnight UTC) and resumes
-by itself, and resumes unfinished trials after a server restart.
-Visitor API keys are kept in server memory only — never written to
-disk; after a restart the page asks for the key again.
+  `Hear ...` names people by name, description (doctor, neighbor) or
+  role (victim, police, witness). It may sit on its own line or after
+  a sentence. It is a program instruction and never enters the record.
+- In `TRUTH_answer.txt`, end with `Score points:` and a numbered list
+  to mark after the verdict.
+- Unknown, missing, duplicate or empty files stop the load with a
+  clear error. Nothing is guessed.
 
-**Hosting options (choose before relying on auto-trials):**
-- **Your own computer (free):** `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
-  Permanent database, worker runs while the computer is on.
-- **Always-on host (small cost):** e.g. a $4–6/month VPS or a paid
-  always-on web service. Permanent disk + worker. Set `AICOURT_DB_PATH`
-  to a persistent path, `OPENROUTER_API_KEY`, `AICOURT_ACCESS_CODE`.
-- **Vercel (current, free):** serverless — the worker only runs while
-  requests keep arriving and `/tmp` storage is temporary, so trials can
-  vanish between visits. Fine for demos, not for unattended trials.
+## Secrecy
 
-**Database:** SQLite. Locally `data/aicourt.db`; on Vercel
-`/tmp/aicourt.db` (temporary). Tables: `cases`, `runs`, `turns`,
-`private_messages`, `api_calls`. View it with DB Browser for SQLite,
-`sqlite3 data/aicourt.db ".tables"`, or the owner-only
-**🗄️ View database** button on the Cases page. It contains private
-files and the TRUTH — never share or commit it.
+Each role is a separate model call with its own history. One function
+builds every request: common rules + that role's prompt + that role's
+private file + the public record. The Defense-Accused private chat is
+seen only by those two. `TRUTH_*.txt` and `day_releases.txt` never
+enter any request; the truth shows only after the verdict. Automated
+tests prove this with a unique secret per person. Requests ask
+OpenRouter providers not to collect data (`data_collection: deny`).
 
-Each visitor only sees their own cases/trials (browser visitor ID);
-the owner code sees everything. Screens: Cases · Setup · Courtroom ·
-Result, with live transcript (SSE), search/filter, exhibits, optional
-objections/Judge questions/jury in Setup.
+## Free-model limits
+
+Free (`:free`) models: about 20 requests/minute and 50/day (1,000/day
+after buying $10 of credits), resetting at midnight UTC. Calls are
+spaced out automatically; errors retry with growing delays, then
+switch to another free model and tell you. If the daily limit is hit,
+the app shows the reset time in your local time and continues if the
+page stays open. The estimate before Start shows calls and days.
+
+## Your key
+
+Your OpenRouter key is kept only on your device (browser storage),
+sent only to OpenRouter, and can be removed with **Forget key**.
+Never put a key in code or commit one.
+
+## Run locally (beginner)
+
+You need Node.js 18 or newer.
+
+```bash
+npm install
+npm run dev     # open the printed http://localhost address
+npm test        # automated tests (mock model, secrecy, ZIP rules)
+npm run build   # static site in dist/
+```
+
+## Deploy to Vercel (free, static)
+
+1. Push this folder to a new GitHub repository.
+2. In Vercel: **Add New, Project**, import that repository.
+3. Framework preset: **Vite** (already set in `vercel.json`).
+4. No environment variables. Nothing to configure. Deploy.
+
+Do not commit `.env` files or the `.vercel` folder; `.gitignore`
+already excludes them.
+
+## Layout
+
+- `src/engine/` — the one trial engine, separate from the UI:
+  ZIP loader, plan builder, message builder, OpenRouter client,
+  runner, on-device saving.
+- `src/main.ts`, `src/style.css` — the three screens:
+  Case, Courtroom, Verdict.
+- `tests/` — secrecy, ZIP, runner and OpenRouter tests.

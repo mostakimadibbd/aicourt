@@ -1,0 +1,469 @@
+// AI Court — static, on-device only. No server, no account.
+// The trial runs in this page; saving is browser storage on this device.
+import "./style.css";
+import JSZip from "jszip";
+import { loadCaseZip, parseCaseFiles } from "./engine/zipLoader";
+import { estimateCalls, estimateDays } from "./engine/plan";
+import { TrialRunner, createMockModel } from "./engine/runner";
+import {
+  DEFAULT_MODEL, MOCK_MODEL, createOpenRouterModel, listFreeModels,
+  type FreeModel,
+} from "./engine/openrouter";
+import {
+  deleteTrial, exportTrialJson, importTrialJson, listTrials, saveTrial,
+  withTrialLock, type SavedTrial,
+} from "./engine/storage";
+import { SAMPLE_FILES } from "./sampleCase";
+import type { CaseData, ModelFn, TrialSettings, TrialState } from "./engine/types";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const KEY_STORE = "aicourt-key";
+
+let caseData: CaseData | null = null;
+let models: Record<string, string> = {};
+let freeModels: FreeModel[] = [{ id: DEFAULT_MODEL, name: "OpenRouter Free (auto)" },
+  { id: MOCK_MODEL, name: "Mock (offline test)" }];
+let runner: TrialRunner | null = null;
+let trialId = "";
+let marks: Record<string, boolean> = {};
+let notices: string[] = [];
+let running = false;
+
+document.body.innerHTML = `
+<main>
+  <div class="row"><h1 style="flex:1">AI Court</h1>
+    <button class="quiet" id="theme" style="flex:0 0 auto">Dark</button></div>
+  <p class="muted">A fictional trial, run entirely in this browser.</p>
+  <nav class="screens" aria-label="Screens">
+    <button data-screen="case" aria-current="page">Case</button>
+    <button data-screen="court">Courtroom</button>
+    <button data-screen="verdict">Verdict</button>
+  </nav>
+  <section id="screen-case">
+    <h2>Case file</h2>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Upload case ZIP">
+      <p><b>Drop the case .zip here</b></p><p class="muted small">or</p>
+      <button id="pick">Choose ZIP file</button>
+      <input type="file" id="file" accept=".zip,application/zip" hidden>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="quiet" id="sample">Use the sample case</button>
+      <button class="quiet" id="template">Download template ZIP</button>
+    </div>
+    <details><summary>How to make the case ZIP</summary>
+      <pre>my-case.zip
+  00_README.txt        PUBLIC RECORD: paragraph
+  prosecutor.txt
+  defense.txt
+  accused.txt
+  police.txt
+  complainant_1.txt    victim (add _2, _3...)
+  witness_1_doctor.txt (add more witnesses...)
+  day_releases.txt
+  TRUTH_answer.txt     sealed until the verdict</pre>
+      <p class="small">First line of each person file:
+      <code>Your name and role: Babul Rahman, victim</code>, then only what
+      that person knows. The Judge gets no file.</p>
+      <pre>Day 1
+Public: The charge is read.
+Hear police
+Day 2
+Public: A new report is shown.
+Hear doctor, neighbor and Babul
+Day 3
+Public: Final day.
+Recall witnesses</pre>
+    </details>
+    <div id="caseMsg" role="status"></div>
+    <div id="caseInfo"></div>
+    <h2>OpenRouter key</h2>
+    <p class="small muted">Your own free key from openrouter.ai/keys. It stays
+    on this device and is sent only to OpenRouter. Mock needs no key.</p>
+    <div class="row">
+      <input type="password" id="key" placeholder="sk-or-..." autocomplete="off"
+        aria-label="OpenRouter API key">
+      <button class="quiet" id="saveKey">Save key</button>
+      <button class="quiet" id="forgetKey">Forget key</button>
+    </div>
+    <p class="small" id="keyMsg" role="status"></p>
+    <h2>Trial setup</h2>
+    <div id="setup"><p class="muted">Load a case first.</p></div>
+    <div id="saved"></div>
+  </section>
+  <section id="screen-court" hidden>
+    <div class="topbar" id="topbar"><span>No trial yet.</span></div>
+    <div id="courtMsg" role="status"></div>
+    <div class="transcript" id="transcript" aria-live="polite"></div>
+    <button class="quiet jump" id="jump" hidden>Jump to latest</button>
+    <div class="controls"><div class="inner">
+      <button id="startPause">Start</button>
+      <button class="quiet" id="sheetBtn">Cast &amp; exhibits</button>
+      <button class="quiet" id="download">Transcript</button>
+    </div></div>
+  </section>
+  <section id="screen-verdict" hidden><div id="verdictBody">
+    <p class="muted">No verdict yet.</p></div>
+  </section>
+</main>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" hidden aria-label="Cast and exhibits">
+  <div class="row"><h2 style="flex:1;margin:0">Cast &amp; exhibits</h2>
+  <button class="quiet" id="sheetClose">Close</button></div>
+  <div id="sheetBody"></div>
+</aside>`;
+
+function showScreen(name: string) {
+  for (const s of ["case", "court", "verdict"]) {
+    $(`screen-${s}`).hidden = s !== name;
+    document.querySelector(`[data-screen="${s}"]`)
+      ?.setAttribute("aria-current", s === name ? "page" : "false");
+  }
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("[data-screen]").forEach((b) =>
+  b.addEventListener("click", () => showScreen((b as HTMLElement).dataset.screen!)));
+
+$("theme").onclick = () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "";
+  $("theme").textContent = dark ? "Light" : "Dark";
+  localStorage.setItem("aicourt-theme", dark ? "dark" : "");
+};
+if (localStorage.getItem("aicourt-theme") === "dark") $("theme").click();
+
+function download(url: string, name: string) {
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function setCase(c: CaseData) {
+  caseData = c;
+  models = Object.fromEntries(c.agents.map((a) => [a.id, DEFAULT_MODEL]));
+  $("caseMsg").innerHTML = `<p class="notice">Case loaded: <b>${esc(c.name)}</b></p>`;
+  $("caseInfo").innerHTML = `
+    <h3>Cast</h3>
+    <table>${c.agents.map((a) => `<tr><td>${esc(a.label)}</td>
+      <td class="muted">${esc(a.filename ?? "no file")}</td></tr>`).join("")}</table>
+    <h3>File mapping</h3>
+    <table>${c.mapping.map((m) => `<tr><td>${esc(m.filename)}</td>
+      <td>${esc(m.goesTo)}</td></tr>`).join("")}</table>
+    <h3>Days</h3>
+    <table>${c.days.map((d) => `<tr><td>Day ${d.number}${d.recall ? " (recall)" : ""}</td>
+      <td>${d.hear.length} to be heard</td></tr>`).join("")}</table>
+    <details><summary>README (only you see this)</summary>
+      <pre>${esc(c.readme)}</pre></details>
+    <p class="small muted">The truth stays sealed until the verdict.</p>`;
+  renderSetup();
+}
+
+async function loadFile(file: File) {
+  try { setCase(await loadCaseZip(file)); }
+  catch (e) {
+    $("caseMsg").innerHTML =
+      `<p class="error">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+  }
+}
+$("pick").onclick = () => $("file").click();
+$("file").onchange = () => { const f = ($("file") as HTMLInputElement).files?.[0]; if (f) void loadFile(f); };
+const drop = $("drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => {
+  e.preventDefault(); drop.classList.remove("over");
+  const f = e.dataTransfer?.files[0]; if (f) void loadFile(f);
+};
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); };
+$("sample").onclick = () => { try { setCase(parseCaseFiles(SAMPLE_FILES)); }
+  catch (e) { $("caseMsg").innerHTML = `<p class="error">${esc(String(e))}</p>`; } };
+
+$("template").onclick = async () => {
+  const zip = new JSZip();
+  const files: Record<string, string> = {
+    "00_README.txt": "PUBLIC RECORD: A short public summary everyone may know.\n\nNotes for you only, after a blank line.",
+    "prosecutor.txt": "Your name and role: Sara Khan, prosecutor\nYour goal and what you know...",
+    "defense.txt": "Your name and role: Imran Ali, defense lawyer\nYour goal and what you know...",
+    "accused.txt": "Your name and role: Daniel Rahman, accused\nWhat really happened to you...",
+    "police.txt": "Your name and role: Inspector Roy, police investigator\nWhat you found...",
+    "complainant_1.txt": "Your name and role: Babul Rahman, victim\nWhat happened to you...",
+    "witness_1_doctor.txt": "Your name and role: Dr Rahman, doctor\nWhat you saw...",
+    "witness_2_neighbor.txt": "Your name and role: Karim, neighbor\nWhat you heard...",
+    "day_releases.txt": "Day 1\nPublic: The charge is read.\nHear police\nDay 2\nPublic: A new report is shown.\nHear doctor, neighbor and Babul\nDay 3\nPublic: Final day.\nRecall witnesses",
+    "TRUTH_answer.txt": "The real truth...\nScore points:\n1. First point to mark\n2. Second point",
+  };
+  for (const [n, t] of Object.entries(files)) zip.file(n, t);
+  download(URL.createObjectURL(await zip.generateAsync({ type: "blob" })),
+    "ai-court-case-template.zip");
+};
+
+const keyInput = $<HTMLInputElement>("key");
+keyInput.value = localStorage.getItem(KEY_STORE) ?? "";
+$("keyMsg").textContent = keyInput.value ? "A key is saved on this device." : "";
+$("saveKey").onclick = () => {
+  localStorage.setItem(KEY_STORE, keyInput.value.trim());
+  $("keyMsg").textContent = "Key saved on this device.";
+};
+$("forgetKey").onclick = () => {
+  localStorage.removeItem(KEY_STORE); keyInput.value = "";
+  $("keyMsg").textContent = "Key forgotten on this device.";
+};
+
+function settings(): TrialSettings {
+  return {
+    mode: ($("mode") as HTMLSelectElement)?.value === "full" ? "full" : "short",
+    objections: ($("optObjections") as HTMLInputElement)?.checked ?? false,
+    judgeQuestions: ($("optJudgeQ") as HTMLInputElement)?.checked ?? false,
+  };
+}
+function renderSetup() {
+  if (!caseData) return;
+  const opts = (sel: string) => freeModels.map((m) =>
+    `<option value="${esc(m.id)}" ${m.id === sel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  $("setup").innerHTML = `
+    <label>Model for all roles
+      <select id="allModels">${opts(DEFAULT_MODEL)}</select></label>
+    ${caseData.agents.map((a) => `<label>${esc(a.label)}
+      <select data-agent="${esc(a.id)}">${opts(models[a.id] ?? DEFAULT_MODEL)}</select></label>`).join("")}
+    <label>Trial length
+      <select id="mode">
+        <option value="short">Short — 1 question per side per person</option>
+        <option value="full">Full — up to 6 questions per side</option>
+      </select></label>
+    <label class="check"><input type="checkbox" id="optObjections">
+      <span>Objections and Judge rulings</span></label>
+    <label class="check"><input type="checkbox" id="optJudgeQ">
+      <span>Judge clarifying questions</span></label>
+    <p class="notice" id="estimate"></p>
+    <button id="begin">Begin the trial</button>`;
+  const update = () => {
+    const calls = estimateCalls(caseData!, settings());
+    const days = estimateDays(calls);
+    $("estimate").textContent =
+      `About ${calls} model calls at most. At the free limit of 50 a day, ` +
+      `that is about ${days} day${days > 1 ? "s" : ""}. Mock calls are free and instant.`;
+  };
+  $("allModels").onchange = () => {
+    const v = ($("allModels") as HTMLSelectElement).value;
+    document.querySelectorAll<HTMLSelectElement>("[data-agent]").forEach((s) => {
+      s.value = v; models[s.dataset.agent!] = v;
+    });
+  };
+  document.querySelectorAll<HTMLSelectElement>("[data-agent]").forEach((s) =>
+    s.onchange = () => { models[s.dataset.agent!] = s.value; });
+  for (const id of ["mode", "optObjections", "optJudgeQ"]) $(id).onchange = update;
+  update();
+  $("begin").onclick = () => void begin();
+}
+
+function modelFn(): ModelFn {
+  const mock = createMockModel();
+  const needsReal = Object.values(models).some((m) => m !== MOCK_MODEL);
+  if (!needsReal) return mock;
+  const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
+  if (!key) throw new Error("Paste your OpenRouter key first, or set every role to Mock.");
+  const real = createOpenRouterModel({
+    apiKey: key, models,
+    fallbacks: [DEFAULT_MODEL,
+      ...freeModels.map((m) => m.id).filter((id) => id.endsWith(":free"))].slice(0, 5),
+    onNotice: (m) => { notices.push(m); renderCourt(); },
+  });
+  return (req) => (models[req.agent.id] === MOCK_MODEL ? mock(req) : real(req));
+}
+
+async function persist() {
+  if (!caseData || !runner) return;
+  await saveTrial({ id: trialId, savedAt: Date.now(), caseData,
+    settings: runner.state.settings, models, state: runner.state, marks });
+}
+
+async function begin(saved?: SavedTrial) {
+  try {
+    if (saved) {
+      caseData = saved.caseData; marks = saved.marks ?? {};
+      trialId = saved.id;
+      setCase(caseData); models = saved.models;
+      runner = new TrialRunner(caseData, saved.settings, modelFn(),
+        { state: saved.state, onTurn: () => { void persist(); renderCourt(); } });
+    } else {
+      if (!caseData) return;
+      trialId = `trial-${Date.now()}`;
+      marks = {}; notices = [];
+      runner = new TrialRunner(caseData, settings(), modelFn(),
+        { onTurn: () => { void persist(); renderCourt(); } });
+      await persist();
+    }
+    showScreen("court");
+    renderCourt();
+    if (runner.state.status === "completed") { renderVerdict(); showScreen("verdict"); }
+  } catch (e) {
+    $("caseMsg").innerHTML =
+      `<p class="error">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+  }
+}
+
+$("startPause").onclick = async () => {
+  if (!runner) return;
+  if (running) { runner.pause(); return; }
+  if (runner.state.status === "error") runner.state.status = "paused";
+  running = true; renderCourt();
+  try {
+    await withTrialLock(async () => { await runner!.run(); });
+  } finally {
+    running = false;
+    await persist(); renderCourt(); void renderSaved();
+    if (runner.state.status === "completed") { renderVerdict(); showScreen("verdict"); }
+  }
+};
+
+function nearBottom() {
+  return window.innerHeight + window.scrollY > document.body.scrollHeight - 240;
+}
+function renderCourt() {
+  const st: TrialState | undefined = runner?.state;
+  $("startPause").textContent = running ? "Pause"
+    : st?.status === "completed" ? "Verdict delivered"
+    : st && st.turns.length ? "Resume" : "Start";
+  ($("startPause") as HTMLButtonElement).disabled = !st || st.status === "completed";
+  if (!st || !caseData) return;
+  const last = st.turns[st.turns.length - 1];
+  $("topbar").innerHTML =
+    `<span><b>${esc(caseData.name)}</b></span>
+     <span>Day ${last?.day ?? 1} of ${caseData.days.length}</span>
+     <span>${running ? "Speaking: " + esc(last?.label ?? "…") : esc(st.status)}</span>
+     <span>${st.turns.length} turns · ${st.callsUsed} calls</span>`;
+  $("courtMsg").innerHTML =
+    notices.map((n) => `<p class="notice">${esc(n)}</p>`).join("") +
+    (st.error ? `<p class="error">${esc(st.error)} Press Resume to try again.</p>` : "");
+  const stick = nearBottom();
+  let day = 0;
+  $("transcript").innerHTML = st.turns.map((t) => {
+    const head = t.day !== day ? `<div class="dayhead">Day ${t.day}</div>` : "";
+    day = t.day;
+    return `${head}<div class="turn ${t.role === "clerk" ? "clerk" : ""} ${t.kind === "verdict" ? "verdict" : ""}">
+      <span class="speaker">${esc(t.label)}</span>
+      <span class="kind">${esc(t.kind.replace(/_/g, " "))}</span>
+      <p>${esc(t.text)}</p></div>`;
+  }).join("") || `<p class="muted">Press Start. The court will sit.</p>`;
+  if (stick) window.scrollTo(0, document.body.scrollHeight);
+  $("jump").hidden = stick;
+  const exhibits = new Map<string, string>();
+  for (const t of st.turns) for (const m of t.text.matchAll(/\b(E\d+)\b/g))
+    if (!exhibits.has(m[1]!)) exhibits.set(m[1]!, `Day ${t.day}, ${t.label}`);
+  $("sheetBody").innerHTML = `
+    <h3>Cast</h3><table>${caseData.agents.map((a) =>
+      `<tr><td>${esc(a.label)}</td><td class="muted">${esc(models[a.id] ?? "")}</td></tr>`).join("")}</table>
+    <h3>Exhibits in the record</h3>
+    ${exhibits.size ? `<table>${[...exhibits].map(([id, when]) =>
+      `<tr><td>${id}</td><td>${esc(when)}</td></tr>`).join("")}</table>`
+      : `<p class="muted">None yet.</p>`}`;
+}
+window.addEventListener("scroll", () => { $("jump").hidden = nearBottom(); });
+$("jump").onclick = () => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+$("sheetBtn").onclick = () => { $("sheet").hidden = false; $("scrim").hidden = false; };
+const closeSheet = () => { $("sheet").hidden = true; $("scrim").hidden = true; };
+$("sheetClose").onclick = closeSheet;
+$("scrim").onclick = closeSheet;
+
+$("download").onclick = () => {
+  if (!runner || !caseData) return;
+  const st = runner.state;
+  let text = `${caseData.name}\n${"=".repeat(caseData.name.length)}\n\n` +
+    st.turns.map((t) => `[${t.seq}] Day ${t.day} — ${t.label} (${t.kind}):\n${t.text}`).join("\n\n");
+  if (st.status === "completed") {
+    text += `\n\nTHE TRUTH (revealed after the verdict)\n` +
+      caseData.truthFiles.map((f) => f.text).join("\n\n");
+  }
+  download(URL.createObjectURL(new Blob([text], { type: "text/plain" })), "transcript.txt");
+};
+
+function renderVerdict() {
+  if (!runner || !caseData) return;
+  const st = runner.state;
+  const conf = st.verdict?.match(/confidence\s*:\s*(\d+)/i)?.[1];
+  $("verdictBody").innerHTML = `
+    <h2>Verdict</h2>
+    <p class="verdict-big">${esc(st.verdictLabel ?? "—")}</p>
+    ${conf ? `<p class="muted">Judge's confidence: ${esc(conf)} / 100</p>` : ""}
+    <div class="transcript"><div class="turn verdict"><p>${esc(st.verdict ?? "")}</p></div></div>
+    <h2>The truth</h2>
+    ${caseData.truthFiles.map((f) => `<pre>${esc(f.text)}</pre>`).join("")}
+    <h2>Score sheet</h2>
+    <div class="score">${caseData.scorePoints.map((p, i) => `
+      <label class="check"><input type="checkbox" data-mark="${i}" ${marks[i] ? "checked" : ""}>
+      <span>${esc(p)}</span></label>`).join("") ||
+      `<p class="muted">No score points in the truth file.</p>`}</div>
+    <p id="scoreTotal"></p>
+    <div class="row">
+      <button class="quiet" id="again">Run this case again</button>
+      <button class="quiet" id="exportTrial">Export trial file</button>
+    </div>
+    <div id="past"></div>`;
+  const total = () => {
+    const n = caseData!.scorePoints.filter((_, i) => marks[i]).length;
+    $("scoreTotal").textContent = `Score: ${n} of ${caseData!.scorePoints.length}`;
+  };
+  document.querySelectorAll<HTMLInputElement>("[data-mark]").forEach((c) =>
+    c.onchange = () => { marks[c.dataset.mark!] = c.checked; total(); void persist(); });
+  total();
+  $("again").onclick = () => { showScreen("case"); renderSetup(); };
+  $("exportTrial").onclick = async () => {
+    await persist();
+    const saved = (await listTrials()).find((t) => t.id === trialId);
+    if (saved) download(URL.createObjectURL(
+      new Blob([exportTrialJson(saved)], { type: "application/json" })), "ai-court-trial.json");
+  };
+  void renderPast();
+}
+
+async function renderPast() {
+  const el = document.getElementById("past");
+  if (!el) return;
+  const trials = await listTrials().catch(() => []);
+  el.innerHTML = `<h2>Past trials on this device</h2>` +
+    (trials.length ? `<table><tr><th>Case</th><th>Verdict</th><th>Score</th><th>When</th></tr>
+      ${trials.map((t) => `<tr><td>${esc(t.caseData.name)}</td>
+        <td>${esc(t.state.verdictLabel ?? t.state.status)}</td>
+        <td>${Object.values(t.marks ?? {}).filter(Boolean).length}/${t.caseData.scorePoints.length}</td>
+        <td>${new Date(t.savedAt).toLocaleDateString()}</td></tr>`).join("")}</table>`
+      : `<p class="muted">None yet.</p>`);
+}
+
+async function renderSaved() {
+  const trials = await listTrials().catch(() => [] as SavedTrial[]);
+  $("saved").innerHTML = `
+    <h2>Saved on this device</h2>
+    ${trials.length ? trials.map((t) => `
+      <div class="row" style="border-bottom:1px solid var(--line);padding:8px 0">
+      <span><b>${esc(t.caseData.name)}</b><br>
+      <span class="muted small">${esc(t.state.status)} · ${t.state.turns.length} turns ·
+      ${new Date(t.savedAt).toLocaleString()}</span></span>
+      <button class="quiet" data-resume="${esc(t.id)}">Resume</button>
+      <button class="quiet" data-delete="${esc(t.id)}">Delete</button></div>`).join("")
+      : `<p class="muted">No saved trials yet.</p>`}
+    <label>Import a trial file
+      <input type="file" id="importFile" accept=".json,application/json"></label>`;
+  document.querySelectorAll<HTMLButtonElement>("[data-resume]").forEach((b) =>
+    b.onclick = () => { const t = trials.find((x) => x.id === b.dataset.resume); if (t) void begin(t); });
+  document.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((b) =>
+    b.onclick = async () => { await deleteTrial(b.dataset.delete!); void renderSaved(); });
+  const imp = $("importFile") as HTMLInputElement;
+  imp.onchange = async () => {
+    const f = imp.files?.[0]; if (!f) return;
+    try {
+      const t = importTrialJson(await f.text());
+      await saveTrial(t); void renderSaved();
+      $("caseMsg").innerHTML = `<p class="notice">Trial imported: ${esc(t.caseData.name)}</p>`;
+    } catch (e) {
+      $("caseMsg").innerHTML =
+        `<p class="error">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+    }
+  };
+}
+
+void (async () => {
+  freeModels = await listFreeModels().catch(() => freeModels);
+  if (caseData) renderSetup();
+  await renderSaved();
+})();

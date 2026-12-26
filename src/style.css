@@ -1,0 +1,73 @@
+/* AI Court — a serious court record. Warm paper, near-black ink,
+   one deep oxblood accent. No gradients, no glow, no decoration. */
+:root{
+  --paper:#faf6ef; --paper2:#f3ecdf; --ink:#1a1714; --muted:#6b6259;
+  --line:#ddd2c0; --accent:#6d1420; --accent-ink:#fff8f2; --field:#fffdf8;
+}
+html[data-theme="dark"]{
+  --paper:#171310; --paper2:#201a16; --ink:#ece4d8; --muted:#a89a8a;
+  --line:#3a322a; --accent:#c4556a; --accent-ink:#1a0d10; --field:#1e1915;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 18px 110px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:30px;margin:18px 0 2px;font-weight:600}
+h2{font-family:Georgia,serif;font-size:21px;margin:26px 0 8px;font-weight:600}
+h3{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:22px 0 8px}
+p{margin:8px 0}.muted{color:var(--muted)}.small{font-size:13.5px}
+.rule{border:0;border-top:2px solid var(--ink);margin:14px 0}
+.thin{border:0;border-top:1px solid var(--line);margin:18px 0}
+button{font:inherit;font-weight:600;background:var(--accent);color:var(--accent-ink);
+  border:1px solid var(--accent);border-radius:4px;padding:12px 20px;cursor:pointer;min-height:48px}
+button.quiet{background:transparent;color:var(--ink);border-color:var(--line)}
+button:disabled{opacity:.45;cursor:default}
+input,select{font:inherit;color:var(--ink);background:var(--field);
+  border:1px solid var(--line);border-radius:4px;padding:11px 12px;min-height:48px;width:100%}
+label{display:block;margin:10px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1}.row>button{flex:0 0 auto}
+nav.screens{display:flex;gap:0;border-bottom:1px solid var(--line);margin:16px 0 6px}
+nav.screens button{background:none;border:0;border-bottom:3px solid transparent;color:var(--muted);
+  border-radius:0;padding:10px 16px;min-height:44px}
+nav.screens button[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.drop{border:1.5px dashed var(--muted);border-radius:4px;padding:34px 18px;text-align:center;background:var(--paper2)}
+.drop.over{border-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+pre{white-space:pre-wrap;font:13.5px/1.6 ui-monospace,Menlo,monospace;background:var(--paper2);
+  border:1px solid var(--line);border-radius:4px;padding:12px;overflow:auto}
+.notice{border-left:3px solid var(--accent);padding:8px 12px;background:var(--paper2);margin:12px 0}
+.error{border-left:3px solid var(--accent);padding:8px 12px;margin:12px 0;color:var(--accent);font-weight:600}
+.check{display:flex;gap:10px;align-items:flex-start}
+.check input{width:20px;height:20px;min-height:0;margin-top:3px;flex:0 0 auto}
+/* Courtroom: transcript as a printed script */
+.topbar{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--line);
+  padding:10px 0;font-size:13.5px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;z-index:5}
+.topbar b{color:var(--ink)}
+.transcript{font-family:Georgia,"Times New Roman",serif;font-size:17.5px;line-height:1.65}
+.dayhead{text-align:center;letter-spacing:.25em;text-transform:uppercase;font-size:13px;
+  color:var(--muted);margin:34px 0 18px;font-family:inherit}
+.dayhead::before,.dayhead::after{content:" — "}
+.turn{margin:0 0 20px}
+.turn .speaker{font-variant:small-caps;letter-spacing:.06em;font-weight:700;font-size:16px}
+.turn .kind{color:var(--muted);font-size:13px;font-style:italic}
+.turn p{margin:2px 0 0;white-space:pre-wrap}
+.turn.clerk{color:var(--muted);font-style:italic}
+.turn.verdict{border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);padding:16px 0}
+.controls{position:fixed;left:0;right:0;bottom:0;background:var(--paper);
+  border-top:1px solid var(--line);padding:12px 18px calc(12px + env(safe-area-inset-bottom))}
+.controls .inner{max-width:760px;margin:0 auto;display:flex;gap:10px}
+.controls button:first-child{flex:1}
+.sheet{position:fixed;inset:auto 0 0 0;background:var(--paper);border-top:2px solid var(--ink);
+  max-height:72vh;overflow:auto;padding:18px;z-index:10}
+.sheet[hidden]{display:none}
+.scrim{position:fixed;inset:0;background:rgba(20,14,10,.45);z-index:9}
+.scrim[hidden]{display:none}
+.jump{position:fixed;right:18px;bottom:92px;z-index:6}
+.verdict-big{font-family:Georgia,serif;font-size:40px;margin:10px 0}
+.score label{border-bottom:1px solid var(--line);padding:10px 0;margin:0}
+details{margin:12px 0}summary{cursor:pointer;font-weight:600;padding:8px 0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:560px){h1{font-size:26px}.transcript{font-size:16.5px}main{padding:14px 14px 110px}}
