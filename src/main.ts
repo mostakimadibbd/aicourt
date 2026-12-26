@@ -648,7 +648,7 @@ function exportPanelHtml(idPrefix: string): string {
   return `<div class="export-box">
     <h3>Export report</h3>
     <div class="row">
-      <button class="quiet" data-export="${idPrefix}:pdf">PDF (print / Save as PDF)</button>
+      <button class="quiet" data-export="${idPrefix}:pdf">Export PDF</button>
       <button class="quiet" data-export="${idPrefix}:docx">Word (.docx)</button>
       <button class="quiet" data-export="${idPrefix}:html">HTML</button>
       <button class="quiet" data-export="${idPrefix}:md">Markdown</button>
