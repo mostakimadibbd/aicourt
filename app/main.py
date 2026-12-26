@@ -84,11 +84,21 @@ def debug_model(x_access_code: str = Header(default="")):
         raise HTTPException(403, "Owner only.")
     import httpx
     key = os.environ.get("OPENROUTER_API_KEY", "")
+    from .case_zip import load_case_zip
+    from .sample_case import SAMPLE_FILES
+    from . import model_client as mc
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, text in SAMPLE_FILES.items():
+            zf.writestr(name, text)
+    case = load_case_zip(buf.getvalue(), "sample.zip")
+    judge = next(a for a in case.agents if a.role == "judge")
+    messages = mc.build_messages(judge, case.public_record, [], "Read the charge.")
     resp = httpx.post("https://openrouter.ai/api/v1/chat/completions",
                       headers={"Authorization": f"Bearer {key}"},
-                      json={"model": "openrouter/free",
-                            "messages": [{"role": "user", "content": "Say hello in one sentence."}],
-                            "max_tokens": 900,
+                      json={"model": "openrouter/free", "messages": messages,
+                            "max_tokens": 900, "reasoning": {"effort": "low"},
                             "provider": {"data_collection": "deny"}}, timeout=25)
     data = resp.json()
     choice = (data.get("choices") or [{}])[0]
