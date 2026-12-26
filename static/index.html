@@ -963,7 +963,7 @@ accused:"You are the Accused. You may speak or remain silent. Answer honestly un
 complainant:"You are the Complainant/victim. Tell what happened to you and answer questions.",
 police:"You are the Police Investigator. Explain the investigation, evidence and findings.",
 witness:"You are a Witness. Say only what you personally saw, heard or did."};
-function personName(text){const m=(text||"").match(/name(?: and role)?\s*:\s*([^,\n]+)/i);return m?m[1].trim():"";}
+function personName(text){const m=(text||"").match(/your name and role\s*:\s*([^,\n]+)/i);return m?m[1].trim():"";}
 function parseCaseFiles(files){
   const fixes=[];
   const norm={};
@@ -1065,7 +1065,7 @@ function parseCaseFiles(files){
     const m=line.match(/^\s*(?:[-•*]|\d+[.)])\s+(.+)$/);
     if(m)scorePoints.push({id:"p"+(scorePoints.length+1),text:m[1]});}
   return{name:(readme.split("\n")[0]||"Case").trim(),readme,public_record_start:pubText,
-    agents,mapping,days,recall_day:recall,truth_files:truth,score_points:scorePoints,warnings:fixes};
+    agents,mapping,days,recall_day:recall,truth_files:truth,score_points:scorePoints,warnings:[...new Set(fixes)]};
 }
 async function browserUpload(file){
   const zip=await JSZip.loadAsync(file);const files={};
