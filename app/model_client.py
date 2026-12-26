@@ -154,7 +154,7 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
                         "model": model,
                         "messages": messages,
                         "temperature": 0.7,
-                        "max_tokens": 500,
+                        "max_tokens": 1500,
                         # Do not return hidden reasoning to us at all.
                         "reasoning": {"exclude": True},
                         # Only route to providers that do not collect/train on data.
