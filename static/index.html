@@ -168,20 +168,17 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
 </div></div>
 <header class="hero">
   <h1>Order in the <span>AI Court</span> ⚖️</h1>
-  <p>AI models play Judge, lawyers, accused and witnesses in a fictional trial.
-  Each one sees only its own private file and the public record — nobody can leak what they never received.</p>
+  <p>AI models play every role in a fictional trial. Upload a case, press Start.</p>
   <p class="small muted" id="healthLine">Checking server…</p>
 </header>
 <main>
 <div class="grid2">
   <section class="card" id="accessCard">
     <div class="step"><b>🔑</b> Your key — or owner mode</div>
-    <p class="muted">Anyone can use AI Court: paste <b>your own</b> free OpenRouter key
-    (get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>).
-    It stays in this browser tab only and is never stored on the server. The mock model needs no key.</p>
+    <p class="muted">Paste your free <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter key</a> — or use owner mode / mock.</p>
     <div class="row"><input type="password" id="userKey" placeholder="Your OpenRouter API key (sk-or-…)" autocomplete="off">
     <button id="userKeyBtn" style="flex:0 0 125px">Save key</button></div>
-    <p class="muted small" style="margin-top:15px">👑 Owner? Enter the owner code instead — the server key is used, no need to paste yours.</p>
+    <p class="muted small" style="margin-top:15px">👑 Owner code uses the server key.</p>
     <div class="row"><input type="password" id="accessCode" placeholder="Owner code" autocomplete="current-password">
     <button class="ghost" id="accessBtn" style="flex:0 0 125px">Owner mode</button></div>
     <p class="small" id="keyStatus" role="status"></p>
@@ -194,7 +191,7 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
       <p style="margin:8px 0 12px">Drop the case <b>.zip</b> here, or tap to choose</p>
       <button id="pickBtn" type="button">Choose ZIP file</button>
       <input type="file" id="fileInput" accept=".zip,application/zip" class="hidden">
-      <p class="small muted">prosecutor · defense · accused · complainant_* · police · witness_* · day_releases · TRUTH_* · 00_README</p>
+      <p class="small muted">One ZIP with all case files.</p>
     </div>
     <div class="upbar hidden" id="upBarWrap"><i id="upBar"></i></div>
     <div class="checks hidden" id="checks">
@@ -206,6 +203,18 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
     <div class="row" style="margin-top:12px">
       <button class="ghost" id="sampleBtn">▶ Try the sample case</button>
     </div>
+
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:750">📁 Case ZIP format</summary>
+    <div class="small" style="margin-top:8px;line-height:1.65">
+      <code>prosecutor.txt</code> · <code>defense.txt</code> · <code>accused.txt</code> · <code>police.txt</code><br>
+      <code>complainant_1.txt</code> (victim, any number: <code>complainant_2.txt</code>…)<br>
+      <code>witness_1_doctor.txt</code> (any number of witnesses)<br>
+      <code>day_releases.txt</code> · <code>TRUTH_answer.txt</code> · <code>00_README.txt</code><br>
+      Judge gets no file. In each private file write <code>Your name and role: Babul Rahman, victim</code><br>
+      In <code>day_releases.txt</code> name people any way you like:<br>
+      <code>Day 2</code><br><code>Public: E2 report is shown.</code><br>
+      <code>Hear doctor, neighbor and Babul</code> — name, description or role all work.
+    </div></details>
     <div id="uploadMsg"></div>
     <div id="existingCases"></div>
   </section>
@@ -223,14 +232,13 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
   <div class="timeline" id="daysList"></div>
   <details><summary style="cursor:pointer;font-weight:750">📖 00_README.txt — shown only to you</summary>
   <pre class="readme" id="readme"></pre></details>
-  <p class="small muted">Only its PUBLIC RECORD paragraph enters court. The TRUTH stays sealed until after the verdict.</p>
+  <p class="small muted">🔒 TRUTH stays sealed until the verdict.</p>
 </section>
 
 <section class="card hidden" id="modelCard">
   <div class="step"><b>3</b> Choose a free model for each role</div>
   <p class="muted small" id="usageLine">Loading models…</p>
-  <div class="ok small">⭐ Default is <b>openrouter/free</b> — OpenRouter's free router, which always
-  picks an available free model, so a single busy model can't stall your trial.</div>
+  <div class="ok small">⭐ Default: <b>openrouter/free</b> — always available.</div>
   <div class="row">
     <select id="applyAll" aria-label="Model for all roles"></select>
     <button class="ghost" id="applyAllBtn" style="flex:0 0 145px">Use for all</button>
@@ -248,8 +256,7 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
     <label><input type="radio" name="mode" value="full">
       <b>🏛️ Full trial</b><span class="small muted" id="fullEst">Up to 6 questions per side per witness.</span></label>
   </div>
-  <p class="small muted">Free limit: 20 requests/minute, 50/day (1,000/day after buying $10 of credits),
-  resetting midnight UTC. Progress saves after every turn — pause today, resume tomorrow.</p>
+  <p class="small muted">Free: 50 calls/day. Progress saves every turn.</p>
   <button id="createRunBtn" style="width:100%;font-size:17px">⚖️ Set up the trial →</button>
   <div id="runMsg"></div>
 </section>
@@ -276,8 +283,7 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
   <div id="trialError"></div>
   <div id="chat" aria-live="polite"></div>
   <div id="typing" class="hidden"></div>
-  <p class="small muted hidden" id="emptyChat">No turns yet. Press <b>Start</b> to run automatically,
-  or <b>Next turn</b> to step through one turn at a time.</p>
+  <p class="small muted hidden" id="emptyChat">Press <b>Start</b>, or step with <b>Next turn</b>.</p>
   <div class="controls">
     <button id="startBtn">▶ Start</button>
     <button id="pauseBtn" class="ghost" disabled>⏸ Pause</button>
@@ -300,7 +306,7 @@ border-radius:50%;animation:s .7s linear infinite;vertical-align:-3px;margin-rig
 
 <section class="card">
   <div class="step"><b>≡</b> Past trials — verdicts &amp; scores</div>
-  <div id="runsTable" class="small muted">No trials yet. Run the same case with different models and compare here.</div>
+  <div id="runsTable" class="small muted">No trials yet.</div>
 </section>
 </main>
 <div id="toast" role="status"></div>

@@ -82,8 +82,9 @@ and resuming later work the same everywhere.
 1. **Upload** the case ZIP → the app shows the file mapping. Unknown or
    missing files stop with a clear error; nothing is guessed.
    Case format: see [CASE_FORMAT.md](CASE_FORMAT.md).
-2. **Choose a free (`:free`) model per role** from OpenRouter's current
-   model list (or the mock model). One API key, shared by all roles,
+2. **Choose a model per role.** Default is `openrouter/free` (always
+   routes to an available free model); specific `:free` models and the
+   mock model are also available. One API key, shared by all roles,
    kept on the server in `.env` / Vercel env vars — never in the
    browser or logs.
 3. **Short trial** (1 question per side per witness) or **Full trial**

@@ -17,11 +17,18 @@ MAX_FILES = 50
 
 SINGLE_FILES = {
     "prosecutor.txt": ("prosecutor", "Prosecutor"),
+    "prosecution.txt": ("prosecutor", "Prosecutor"),
     "defense.txt": ("defense", "Defense Lawyer"),
+    "defence.txt": ("defense", "Defense Lawyer"),
+    "defense_lawyer.txt": ("defense", "Defense Lawyer"),
+    "defence_lawyer.txt": ("defense", "Defense Lawyer"),
     "accused.txt": ("accused", "Accused"),
+    "defendant.txt": ("accused", "Accused"),
     "police.txt": ("police", "Police Investigator"),
+    "investigator.txt": ("police", "Police Investigator"),
 }
-REQUIRED_SINGLES = list(SINGLE_FILES) + ["day_releases.txt", "00_readme.txt"]
+REQUIRED_SINGLES = ["prosecutor.txt", "defense.txt", "accused.txt", "police.txt",
+                    "day_releases.txt", "00_readme.txt"]
 
 
 class CaseError(ValueError):
@@ -176,51 +183,101 @@ def extract_public_record(readme: str) -> str:
     )
 
 
+ROLE_SYNONYMS = {
+    "judge": {"judge", "justice"},
+    "prosecutor": {"prosecutor", "prosecution", "prosecution lawyer"},
+    "defense": {"defense", "defence", "defense lawyer", "defence lawyer", "lawyer for the accused"},
+    "accused": {"accused", "defendant"},
+    "complainant": {"complainant", "victim", "complainer"},
+    "police": {"police", "police investigator", "investigating officer", "officer", "investigator"},
+    "witness": {"witness"},
+}
+STOP_WORDS = {"the", "a", "an", "mr", "mrs", "ms", "miss", "dr", "doctor's"}
+
+
+def _descriptors(agent: Agent) -> set[str]:
+    """Every way a 'Hear ...' line may name this person: filename, label,
+    real name, first name, description words (doctor, neighbor, ...) from
+    the filename and the private file's name-and-role line, and role words."""
+    out = {agent.id, agent.id.replace("_", " "), agent.label.lower()}
+    if agent.filename:
+        stem = agent.filename.lower().replace(".txt", "")
+        out.add(stem); out.add(stem.replace("_", " "))
+        for part in stem.split("_"):
+            if part and not part.isdigit():
+                out.add(part)
+    name = _person_name(agent.private_text or "")
+    if name:
+        out.add(name.lower())
+        out.add(name.split()[0].lower())
+    # Description words from "Your name and role: Dr Rahman, doctor witness"
+    m = re.search(r"(?im)^\s*(?:your\s+)?name(?:\s+and\s+role)?\s*:\s*(.+)$",
+                  agent.private_text or "")
+    if m:
+        for word in re.findall(r"[a-z]+", m.group(1).lower()):
+            if word not in STOP_WORDS and len(word) > 2:
+                out.add(word)
+    out |= ROLE_SYNONYMS.get(agent.role, set())
+    if agent.role == "witness":
+        suffix = agent.id[len("witness_"):]
+        first = suffix.split("_")[0]
+        if first.isdigit():
+            out.add(f"witness {first}")
+    return {o for o in out if o}
+
+
 def _hear_matches(text: str, agents: list[Agent]) -> list[str]:
-    """Find who a 'Hear ...' instruction names, in the order named."""
-    low = " " + text.lower().replace("-", "_") + " "
-    hits: list[tuple[int, str]] = []
+    """Resolve a 'Hear ...' instruction, name by name, in order.
 
-    def add(pos: int, agent_id: str):
-        if agent_id not in [h[1] for h in hits]:
-            hits.append((pos, agent_id))
-
-    if re.search(r"\ball\s+witnesses\b|\bwitnesses\b", low):
-        pos = re.search(r"\bwitnesses\b", low).start()
-        for a in agents:
-            if a.role == "witness":
-                add(pos, a.id)
-    for a in agents:
-        if a.role == "judge":
+    Each named person may be written as their filename (witness_1_maya),
+    their real name (Maya / Maya Chen / Babul), their description
+    (doctor, neighbor), or their role (victim, police, witness).
+    Unknown or ambiguous names stop the upload with the list of people
+    who can be named — nobody is silently skipped or guessed.
+    """
+    hearable = [a for a in agents if a.role != "judge"]
+    available = ", ".join(f"{a.label} [{a.filename}]" for a in hearable)
+    cleaned = re.sub(r"(?i)\band\b", ",", text)
+    tokens = [t.strip(" .;").lower() for t in re.split(r"[,;]", cleaned)]
+    result: list[str] = []
+    for token in tokens:
+        token = re.sub(r"^(the|a|an)\s+", "", token).strip()
+        if not token:
             continue
-        needles = {a.id, a.id.replace("_", " ")}
-        if a.filename:
-            needles.add(a.filename.lower().replace(".txt", ""))
-            needles.add(a.filename.lower().replace(".txt", "").replace("_", " "))
-        if a.role in ("police", "complainant", "accused", "prosecutor", "defense"):
-            needles.add(a.role)
-            if a.role == "police":
-                needles.update({"police investigator", "investigating officer", "officer"})
-            if a.role == "defense":
-                needles.update({"defense lawyer", "defence", "defence lawyer"})
-        if a.role == "witness":
-            suffix = a.id[len("witness_"):]
-            first = suffix.split("_")[0]
-            if first.isdigit():
-                needles.add(f"witness {first}")
-            name = _person_name(a.private_text or "")
-            if name:
-                needles.add(name.lower())
-        best = None
-        for n in needles:
-            if not n:
+        if token in ("all witnesses", "witnesses", "every witness"):
+            for a in hearable:
+                if a.role == "witness" and a.id not in result:
+                    result.append(a.id)
+            continue
+        if token in ("all complainants", "complainants", "victims", "all victims"):
+            for a in hearable:
+                if a.role == "complainant" and a.id not in result:
+                    result.append(a.id)
+            continue
+        candidates = [a for a in hearable if token in _descriptors(a)]
+        if not candidates and len(token) >= 3 and token.isalpha():
+            # Partial real names only ("bab" -> Babul), never ids/roles.
+            candidates = [a for a in hearable
+                          if (_person_name(a.private_text or "") or "").lower().startswith(token)]
+        if not candidates:
+            raise CaseError(
+                f"'Hear {text}': I don't know who '{token}' is. "
+                f"People in this case: {available}. "
+                "Name them by filename, real name, description (doctor, neighbor) or role (victim, police).")
+        if len(candidates) > 1:
+            # A bare role word ("witness", "victim") means everyone in it.
+            if token in ("witness", "complainant", "victim"):
+                for a in candidates:
+                    if a.id not in result:
+                        result.append(a.id)
                 continue
-            m = re.search(r"(?<![a-z0-9_])" + re.escape(n) + r"(?![a-z0-9_])", low)
-            if m and (best is None or m.start() < best):
-                best = m.start()
-        if best is not None:
-            add(best, a.id)
-    return [agent_id for _, agent_id in sorted(hits)]
+            raise CaseError(
+                f"'Hear {text}': '{token}' could mean "
+                + " or ".join(a.label for a in candidates)
+                + ". Use a fuller name or the filename so I don't guess.")
+        if candidates[0].id not in result:
+            result.append(candidates[0].id)
+    return result
 
 
 def parse_day_releases(text: str, agents: list[Agent]) -> tuple[list[Day], int | None, list[str]]:
@@ -265,14 +322,13 @@ def parse_day_releases(text: str, agents: list[Agent]) -> tuple[list[Day], int |
         public_part = re.sub(r"(?i)^(public|release|released|exhibit|announcement)\s*:\s*", "", public_part).strip()
         if hear_part:
             current.hear_raw.append(hear_part)
-            for agent_id in _hear_matches(hear_part, agents):
+            try:
+                heard_ids = _hear_matches(hear_part, agents)
+            except CaseError as exc:
+                raise CaseError(f"day_releases.txt Day {current.number}: {exc}")
+            for agent_id in heard_ids:
                 if agent_id not in current.hear:
                     current.hear.append(agent_id)
-            if not _hear_matches(hear_part, agents):
-                raise CaseError(
-                    f"day_releases.txt Day {current.number}: 'Hear {hear_part}' does not match "
-                    "any person in the case. Name them exactly, e.g. 'Hear police, complainant, witness_1'."
-                )
         if public_part and not re.match(r"(?i)^recall\b", public_part):
             current.releases.append(public_part)
 
@@ -326,18 +382,20 @@ def load_case_zip(data: bytes, zip_name: str = "case.zip") -> Case:
         text = files[key]
         if key in SINGLE_FILES:
             role, label = SINGLE_FILES[key]
+            if any(a.role == role for a in agents):
+                raise CaseError(f"Two files for the same role: {key} duplicates the {label}. Keep one.")
             name = _person_name(text)
             if name and role in ("accused", "police"):
                 label = f"{label} ({name})"
             agents.append(Agent(role, role, label, key, text))
             mapping.append({"filename": key, "goes_to": label + " — private file"})
-        elif re.match(r"^complainant_.+\.txt$", key):
-            suffix = key[len("complainant_"):-4]
+        elif re.match(r"^(complainant|victim)_.+\.txt$", key):
+            suffix = key.split("_", 1)[1][:-4]
             label = _label("complainant", suffix, text)
             agents.append(Agent(f"complainant_{suffix}", "complainant", label, key, text))
             mapping.append({"filename": key, "goes_to": label + " — private file"})
-        elif re.match(r"^witness_.+\.txt$", key):
-            suffix = key[len("witness_"):-4]
+        elif re.match(r"^(witness|expert)_.+\.txt$", key):
+            suffix = key.split("_", 1)[1][:-4]
             label = _label("witness", suffix, text)
             agents.append(Agent(f"witness_{suffix}", "witness", label, key, text))
             mapping.append({"filename": key, "goes_to": label + " — private file (separate agent)"})
@@ -357,12 +415,17 @@ def load_case_zip(data: bytes, zip_name: str = "case.zip") -> Case:
             hint = " The Judge gets no private file, so remove judge.txt."
         raise CaseError(
             "Unknown file(s) in ZIP: " + ", ".join(sorted(unknown)) + ". "
-            "Allowed names: prosecutor.txt, defense.txt, accused.txt, complainant_*.txt, "
-            "police.txt, witness_*.txt, day_releases.txt, TRUTH_*.txt, 00_README.txt." + hint
+            "Allowed names: prosecutor.txt, defense.txt, accused.txt, complainant_*.txt "
+            "(or victim_*.txt), police.txt, witness_*.txt (one per witness, any number), "
+            "day_releases.txt, TRUTH_*.txt, 00_README.txt." + hint
         )
-    missing = [f for f in REQUIRED_SINGLES if f not in files]
+    missing = [f for f in ("day_releases.txt", "00_readme.txt") if f not in files]
+    for role, fname in (("prosecutor", "prosecutor.txt"), ("defense", "defense.txt"),
+                        ("accused", "accused.txt"), ("police", "police.txt")):
+        if not any(a.role == role for a in agents):
+            missing.append(fname)
     if not any(a.role == "complainant" for a in agents):
-        missing.append("complainant_*.txt (at least one)")
+        missing.append("complainant_*.txt / victim_*.txt (at least one)")
     if not any(a.role == "witness" for a in agents):
         missing.append("witness_*.txt (at least one)")
     if not truth_files:

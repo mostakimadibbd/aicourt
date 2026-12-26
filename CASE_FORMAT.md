@@ -9,9 +9,9 @@ with a clear error. Nothing is guessed.
 | `prosecutor.txt` | Prosecutor — private file |
 | `defense.txt` | Defense Lawyer — private file |
 | `accused.txt` | Accused — private file |
-| `complainant_1.txt` | Complainant — private file (`complainant_*.txt`) |
+| `complainant_1.txt` | Complainant / victim — private file (`complainant_*.txt` or `victim_*.txt`, any number) |
 | `police.txt` | Police Investigator — private file |
-| `witness_1_maya.txt` | Witness — private file, one separate agent per `witness_*.txt` |
+| `witness_1_doctor.txt` | Witness — private file, one separate agent per `witness_*.txt`, any number of witnesses |
 | `day_releases.txt` | The program only — never sent to a model as-is |
 | `TRUTH_answer.txt` | Scoring only — revealed after the verdict (`TRUTH_*.txt`) |
 | `00_README.txt` | Shown to you; only its PUBLIC RECORD paragraph enters court |
@@ -66,8 +66,13 @@ Day 3 (recall day)
 Public: The court sits for final questions.
 ```
 
-- Name people in `Hear` lines exactly: `police`, `complainant_1`,
-  `witness_1_maya`, `witness 1`, or `all witnesses`.
+- Name people in `Hear` lines **any way you like** — by filename
+  (`witness_1_doctor`), real name (`Babul`, `Babul Rahman`), description
+  (`doctor`, `neighbor` — from the filename or the private file's
+  "Your name and role:" line), or role (`victim`, `police`, `witness`,
+  `all witnesses`). Example: `Hear doctor, neighbor and Babul`.
+  Unknown or ambiguous names stop the upload and list everyone in the
+  case, so nobody is silently skipped or guessed.
 - Mark the recall day with `(recall day)` or a line like
   `Recall day: Day 3`. Each side may then recall up to two witnesses.
 - Trial order is fixed by the program: charge → private

@@ -168,10 +168,16 @@ def call_model(model: str, messages: list[dict], on_attempt=None,
             if resp.status_code == 200:
                 try:
                     choice = resp.json()["choices"][0]["message"]
-                    text = _clean_reply(choice.get("content") or "")
+                    content = choice.get("content") or ""
+                    if isinstance(content, list):  # some models reply in parts
+                        content = "".join(part.get("text", "") for part in content
+                                          if isinstance(part, dict))
+                    text = _clean_reply(content)
                 except Exception:
                     raise ModelError("OpenRouter returned an unexpected reply. Press Next turn to retry.")
                 if not text:
+                    if attempt < 2:  # free router sometimes returns empty; retry
+                        continue
                     raise ModelError("The model replied with empty text. Press Next turn to retry.")
                 return text
             body = resp.text[:500]
