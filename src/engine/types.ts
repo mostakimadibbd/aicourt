@@ -152,11 +152,11 @@ export interface ChatMessage {
 }
 
 export interface AttemptInfo {
-  agentId: string; agentLabel: string; model: string;
+  agentId: string; agentLabel: string; provider: string; model: string;
   attempt: number; modelIndex: number; startedAt: number;
 }
 export interface FailureInfo {
-  agentId: string; agentLabel: string; model: string; attempt: number;
+  agentId: string; agentLabel: string; provider: string; model: string; attempt: number;
   status: number | null; kind: string; message: string;
 }
 export interface ModelRequest {

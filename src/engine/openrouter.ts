@@ -228,7 +228,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
         if (req.signal?.aborted) throw aborted();
         req.onAttempt?.({
           agentId: req.agent.id, agentLabel: req.agent.label,
-          model, attempt, modelIndex: mi, startedAt: now(),
+          provider: "OpenRouter", model, attempt, modelIndex: mi, startedAt: now(),
         });
         try {
           return await callOnce(model, req);
@@ -238,7 +238,7 @@ export function createOpenRouterModel(opts: OpenRouterOptions): ModelFn {
           if (lastError.kind === "aborted") throw lastError;
           req.onFailure?.({
             agentId: req.agent.id, agentLabel: req.agent.label,
-            model, attempt, status: lastError.status,
+            provider: "OpenRouter", model, attempt, status: lastError.status,
             kind: lastError.kind, message: lastError.message,
           });
           // These will not fix themselves by retrying the same way.

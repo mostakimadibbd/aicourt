@@ -1,0 +1,375 @@
+// Groq client + provider fallback chain.
+//
+// Groq is the automatic fallback when OpenRouter models fail, and a
+// role can also be set to a "Groq: ..." model to run Groq-first.
+// The user's own Groq key is passed in by the UI and kept on the
+// device only; it is never stored in code, logged, or shown.
+//
+// Same protections as OpenRouter: hard 45s timeout covering headers
+// AND body, at most 2 tries per model and 2 models per turn, every
+// attempt/failure reported at once, Pause aborts fetch and waits,
+// plain-word errors with status codes, think-tags stripped, word cap.
+//
+// Privacy note: Groq has no equivalent of OpenRouter's
+// data_collection "deny" rule. Switching provider is therefore
+// always announced on screen, never silent.
+
+import {
+  HARD_TIMEOUT_MS, MAX_MODELS_PER_TURN, MAX_TRIES_PER_MODEL,
+  ModelError, abortableSleep, cleanReply, isAbortError,
+  type TestResult,
+} from "./openrouter";
+import type { ModelFn, ModelRequest } from "./types";
+
+const API = "https://api.groq.com/openai/v1";
+export const GROQ_PREFIX = "groq:";
+/** Sensible defaults; the live list is fetched when a key is saved. */
+export const DEFAULT_GROQ_MODELS = [
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+];
+export const DEFAULT_GROQ_MODEL = DEFAULT_GROQ_MODELS[0]!;
+
+type FetchFn = typeof fetch;
+
+export function isGroqModel(id: string): boolean {
+  return id.startsWith(GROQ_PREFIX);
+}
+export function groqModelId(id: string): string {
+  return isGroqModel(id) ? id.slice(GROQ_PREFIX.length) : id;
+}
+export function groqPickerId(id: string): string {
+  return isGroqModel(id) ? id : GROQ_PREFIX + id;
+}
+
+export interface GroqModel { id: string; name: string }
+
+/**
+ * Current Groq chat models. Needs the user's key (the models endpoint
+ * is authenticated); without one, or on any error, returns defaults.
+ * Audio/guard models are filtered out — they cannot play a court role.
+ */
+export async function listGroqModels(
+  apiKey: string, fetchFn: FetchFn = fetch,
+): Promise<GroqModel[]> {
+  const defaults = DEFAULT_GROQ_MODELS.map((id) => ({
+    id: groqPickerId(id), name: `Groq: ${id}`,
+  }));
+  if (!apiKey.trim()) return defaults;
+  try {
+    const res = await fetchFn(`${API}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!res.ok) return defaults;
+    const data = (await res.json()) as {
+      data?: { id: string; active?: boolean }[];
+    };
+    const chat = (data.data ?? [])
+      .filter((m) => m.active !== false)
+      .filter((m) => !/whisper|tts|playai|guard|orpheus/i.test(m.id))
+      .map((m) => ({ id: groqPickerId(m.id), name: `Groq: ${m.id}` }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (!chat.length) return defaults;
+    // Defaults first (known-good), then the rest of the live list.
+    const rest = chat.filter((m) => !defaults.some((d) => d.id === m.id));
+    return [...defaults.filter((d) => chat.some((m) => m.id === d.id)), ...rest];
+  } catch {
+    return defaults;
+  }
+}
+
+const aborted = () => new ModelError("Paused.", "aborted");
+
+function plainGroqMessage(status: number, serverMsg: string, model: string): ModelError {
+  if (status === 401 || status === 403)
+    return new ModelError(
+      `Groq rejected the key (error ${status}): ${serverMsg}. ` +
+      `Check the Groq key on the Case screen.`, "auth", status);
+  if (status === 404)
+    return new ModelError(
+      `Groq does not offer the model ${model} (error 404): ${serverMsg}. ` +
+      `Pick another Groq model on the Case screen.`, "http", status);
+  if (status === 429)
+    return new ModelError(
+      `Groq rate limited (error 429): ${serverMsg}. The free Groq tier ` +
+      `limits requests and tokens per minute/day.`, "rate", status);
+  return new ModelError(`Groq error ${status}: ${serverMsg}`, "http", status);
+}
+
+export interface GroqOptions {
+  apiKey: string;
+  models: Record<string, string>;
+  /** Fallback model ids (plain, no prefix), first is the main fallback. */
+  fallbacks?: string[];
+  onNotice?: (message: string) => void;
+  fetchFn?: FetchFn;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  minSpacingMs?: number;
+  timeoutMs?: number;
+}
+
+export function createGroqModel(opts: GroqOptions): ModelFn {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const now = opts.now ?? Date.now;
+  // Stay under typical free-tier request rates (~30/min).
+  const spacing = opts.minSpacingMs ?? 2100;
+  const timeoutMs = opts.timeoutMs ?? HARD_TIMEOUT_MS;
+  const fallbacks = (opts.fallbacks?.length ? opts.fallbacks : DEFAULT_GROQ_MODELS)
+    .map(groqModelId);
+  let lastCallAt = 0;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function callOnce(model: string, req: ModelRequest): Promise<string> {
+    if (!opts.apiKey.trim())
+      throw new ModelError(
+        "No Groq key saved. Paste your Groq key on the Case screen, " +
+        "or use OpenRouter / Mock.", "auth");
+    const wait = lastCallAt + spacing - now();
+    if (wait > 0) await abortableSleep(wait, req.signal, opts.sleep);
+    if (req.signal?.aborted) throw aborted();
+    lastCallAt = now();
+
+    // One controller for the whole request: headers AND body.
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    const onExternalAbort = () => ctrl.abort();
+    req.signal?.addEventListener("abort", onExternalAbort, { once: true });
+    try {
+      const res = await fetchFn(`${API}/chat/completions`, {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: {
+          Authorization: `Bearer ${opts.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: req.messages,
+          max_tokens: 2000,
+        }),
+      });
+      const bodyText = await res.text(); // still under the timeout
+      if (!res.ok) {
+        let msg = bodyText.slice(0, 300);
+        try {
+          msg = (JSON.parse(bodyText) as { error?: { message?: string } })
+            .error?.message ?? msg;
+        } catch { /* keep raw */ }
+        throw plainGroqMessage(res.status, msg, model);
+      }
+      const data = JSON.parse(bodyText) as {
+        choices?: { message?: { content?: string | { text?: string }[] } }[];
+      };
+      const content = data.choices?.[0]?.message?.content;
+      const text = Array.isArray(content)
+        ? content.map((p) => p.text ?? "").join("")
+        : (content ?? "");
+      const cleaned = cleanReply(text);
+      if (!cleaned)
+        throw new ModelError(
+          `Groq model ${model} returned an empty reply. Retrying or ` +
+          `changing model usually helps.`, "empty");
+      return cleaned;
+    } catch (err) {
+      if (err instanceof ModelError) throw err;
+      if (req.signal?.aborted) throw aborted();
+      if (timedOut)
+        throw new ModelError(
+          `Groq model ${model} did not finish within ` +
+          `${Math.round(timeoutMs / 1000)} seconds, so the request was stopped.`,
+          "timeout");
+      throw new ModelError(
+        `Could not reach Groq: ${err instanceof Error ? err.message : String(err)}`,
+        "network");
+    } finally {
+      clearTimeout(timer);
+      req.signal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  async function callWithRetry(req: ModelRequest): Promise<string> {
+    const chosen = opts.models[req.agent.id] ?? "";
+    const chain = (isGroqModel(chosen)
+      ? [groqModelId(chosen), ...fallbacks.filter((f) => f !== groqModelId(chosen))]
+      : [...fallbacks]
+    ).slice(0, MAX_MODELS_PER_TURN);
+    let lastError: ModelError = new ModelError("No Groq model available.", "http");
+    for (let mi = 0; mi < chain.length; mi++) {
+      const model = chain[mi]!;
+      if (mi > 0)
+        opts.onNotice?.(`Switched ${req.agent.label} to Groq ${model} after errors.`);
+      for (let attempt = 1; attempt <= MAX_TRIES_PER_MODEL; attempt++) {
+        if (req.signal?.aborted) throw aborted();
+        req.onAttempt?.({
+          agentId: req.agent.id, agentLabel: req.agent.label,
+          provider: "Groq", model, attempt, modelIndex: mi, startedAt: now(),
+        });
+        try {
+          return await callOnce(model, req);
+        } catch (err) {
+          lastError = err instanceof ModelError ? err
+            : new ModelError(String(err), "network");
+          if (lastError.kind === "aborted") throw lastError;
+          req.onFailure?.({
+            agentId: req.agent.id, agentLabel: req.agent.label,
+            provider: "Groq", model, attempt, status: lastError.status,
+            kind: lastError.kind, message: lastError.message,
+          });
+          if (lastError.kind === "auth") throw lastError;
+          const moreTries = attempt < MAX_TRIES_PER_MODEL;
+          const moreModels = mi < chain.length - 1;
+          if (moreTries || moreModels) {
+            const delay = Math.min(15000, 3000 * 2 ** (attempt - 1));
+            opts.onNotice?.(
+              `${req.agent.label}: Groq attempt ${attempt} on ${model} failed` +
+              `${lastError.status ? ` (error ${lastError.status})` : ""}. ` +
+              `${moreTries ? `Retrying in ${Math.round(delay / 1000)}s.` : "Trying another Groq model."}`);
+            if (moreTries) await abortableSleep(delay, req.signal, opts.sleep);
+          }
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  return (req) => {
+    const run = queue.then(() => callWithRetry(req));
+    queue = run.catch(() => undefined);
+    return run;
+  };
+}
+
+/** One tiny request so the user can check the Groq key + model. */
+export async function testGroqConnection(
+  apiKey: string, model: string,
+  opts: { fetchFn?: FetchFn; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<TestResult> {
+  const id = groqModelId(model) || DEFAULT_GROQ_MODEL;
+  if (!apiKey.trim())
+    return { ok: false, model: id, status: null, kind: "auth",
+      message: "Paste your Groq key first." };
+  const fetchFn = opts.fetchFn ?? fetch;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true; ctrl.abort();
+  }, opts.timeoutMs ?? HARD_TIMEOUT_MS);
+  const onAbort = () => ctrl.abort();
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const res = await fetchFn(`${API}/chat/completions`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: id,
+        messages: [{ role: "user", content: "Reply with the single word: ready" }],
+        max_tokens: 10,
+      }),
+    });
+    const bodyText = await res.text();
+    if (!res.ok) {
+      let msg = bodyText.slice(0, 300);
+      try {
+        msg = (JSON.parse(bodyText) as { error?: { message?: string } })
+          .error?.message ?? msg;
+      } catch { /* keep raw */ }
+      const e = plainGroqMessage(res.status, msg, id);
+      return { ok: false, model: id, status: res.status, kind: e.kind, message: e.message };
+    }
+    const data = JSON.parse(bodyText) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    const reply = cleanReply(data.choices?.[0]?.message?.content ?? "");
+    return reply
+      ? { ok: true, model: id, status: res.status, kind: "ok",
+          message: `Connected. Groq ${id} replied: "${reply.slice(0, 80)}"` }
+      : { ok: false, model: id, status: res.status, kind: "empty",
+          message: `Groq ${id} answered with an empty reply. Try another model.` };
+  } catch (err) {
+    return { ok: false, model: id, status: null,
+      kind: timedOut ? "timeout" : "network",
+      message: timedOut
+        ? `Groq ${id} did not finish within ${Math.round((opts.timeoutMs ?? HARD_TIMEOUT_MS) / 1000)} seconds.`
+        : `Could not reach Groq: ${err instanceof Error ? err.message : String(err)}` };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export interface FallbackOptions {
+  /** OpenRouter model fn, or null when no OpenRouter key is saved. */
+  openRouter: ModelFn | null;
+  /** Groq model fn, or null when no Groq key is saved. */
+  groq: ModelFn | null;
+  models: Record<string, string>;
+  /** First Groq fallback model id, for the visible switch notice. */
+  groqFallbackModel?: string;
+  onNotice?: (message: string) => void;
+}
+
+const statusText = (e: ModelError) =>
+  e.status ? ` (error ${e.status})` : ` (${e.kind})`;
+
+/**
+ * One turn, both providers: the role's chosen provider first
+ * (OpenRouter by default, Groq when the role is set to "Groq: ..."),
+ * then the other provider automatically if the first fails and its
+ * key is saved. Every switch is announced; Pause never falls back.
+ */
+export function createFallbackModel(opts: FallbackOptions): ModelFn {
+  return async (req) => {
+    const chosen = opts.models[req.agent.id] ?? "";
+    const groqFirst = isGroqModel(chosen);
+    const primary = groqFirst
+      ? { name: "Groq", fn: opts.groq }
+      : { name: "OpenRouter", fn: opts.openRouter };
+    const secondary = groqFirst
+      ? { name: "OpenRouter", fn: opts.openRouter }
+      : { name: "Groq", fn: opts.groq };
+
+    if (!primary.fn && !secondary.fn)
+      throw new ModelError(
+        "Paste your OpenRouter or Groq key first, or set every role to Mock.",
+        "auth");
+    if (!primary.fn) {
+      opts.onNotice?.(
+        `No ${primary.name} key saved — ${req.agent.label} is using ` +
+        `${secondary.name} for this turn.`);
+      return secondary.fn!(req);
+    }
+    try {
+      return await primary.fn(req);
+    } catch (err) {
+      if (isAbortError(err) || req.signal?.aborted) throw err;
+      const first = err instanceof ModelError ? err
+        : new ModelError(String(err), "network");
+      if (!secondary.fn) throw first;
+      const target = secondary.name === "Groq"
+        ? `Groq ${opts.groqFallbackModel ?? DEFAULT_GROQ_MODEL}`
+        : "OpenRouter";
+      opts.onNotice?.(
+        `${primary.name} failed${statusText(first)} — trying ${target} ` +
+        `for ${req.agent.label}. This turn goes to ${secondary.name}, a ` +
+        `different provider with its own privacy rules.`);
+      try {
+        return await secondary.fn(req);
+      } catch (err2) {
+        if (isAbortError(err2) || req.signal?.aborted) throw err2;
+        const second = err2 instanceof ModelError ? err2
+          : new ModelError(String(err2), "network");
+        throw new ModelError(
+          `${primary.name} failed${statusText(first)}: ${first.message} ` +
+          `Then ${secondary.name} fallback also failed${statusText(second)}: ` +
+          `${second.message}`,
+          second.kind, second.status, second.resetAt);
+      }
+    }
+  };
+}

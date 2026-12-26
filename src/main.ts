@@ -9,6 +9,11 @@ import {
   DEFAULT_MODEL, MOCK_MODEL, createOpenRouterModel, listFreeModels,
   testConnection, type FreeModel,
 } from "./engine/openrouter";
+import {
+  DEFAULT_GROQ_MODEL, createFallbackModel, createGroqModel,
+  groqModelId, groqPickerId, isGroqModel, listGroqModels,
+  testGroqConnection, type GroqModel,
+} from "./engine/groq";
 import type { AttemptInfo, FailureInfo } from "./engine/types";
 import type { ProgressInfo } from "./engine/runner";
 import {
@@ -22,17 +27,22 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const KEY_STORE = "aicourt-key";
+const GROQ_KEY_STORE = "aicourt-groq-key";
+const GROQ_MODEL_STORE = "aicourt-groq-model";
+const PROVIDER_STORE = "aicourt-provider";
 
 let caseData: CaseData | null = null;
 let models: Record<string, string> = {};
 let freeModels: FreeModel[] = [{ id: DEFAULT_MODEL, name: "OpenRouter Free (auto)" },
   { id: MOCK_MODEL, name: "Mock (offline test)" }];
+let groqModels: GroqModel[] = [];
+const allPickerModels = (): FreeModel[] => [...freeModels, ...groqModels];
 let runner: TrialRunner | null = null;
 let trialId = "";
 let marks: Record<string, boolean> = {};
 let notices: string[] = [];
 let running = false;
-let activity: { label: string; model: string; attempt: number;
+let activity: { label: string; provider: string; model: string; attempt: number;
   startedAt: number; privateConsultation: boolean } | null = null;
 let activityTimer: number | undefined;
 
@@ -83,9 +93,12 @@ Recall witnesses</pre>
     </details>
     <div id="caseMsg" role="status"></div>
     <div id="caseInfo"></div>
-    <h2>OpenRouter key</h2>
-    <p class="small muted">Your own free key from openrouter.ai/keys. It stays
-    on this device and is sent only to OpenRouter. Mock needs no key.</p>
+    <h2>Keys</h2>
+    <p class="small muted">Your own keys stay on this device only and are sent
+    only to their own provider. OpenRouter is tried first; if its models
+    fail and a Groq key is saved, Groq is used automatically (announced on
+    screen). Mock needs no key.</p>
+    <h3>OpenRouter</h3>
     <div class="row">
       <input type="password" id="key" placeholder="sk-or-..." autocomplete="off"
         aria-label="OpenRouter API key">
@@ -93,9 +106,25 @@ Recall witnesses</pre>
       <button class="quiet" id="forgetKey">Forget key</button>
     </div>
     <div class="row">
-      <button class="quiet" id="testConn">Test connection</button>
+      <button class="quiet" id="testConn">Test OpenRouter connection</button>
     </div>
     <p class="small" id="keyMsg" role="status"></p>
+    <h3>Groq (fallback)</h3>
+    <div class="row">
+      <input type="password" id="groqKey" placeholder="gsk_..." autocomplete="off"
+        aria-label="Groq API key">
+      <button class="quiet" id="saveGroqKey">Save key</button>
+      <button class="quiet" id="forgetGroqKey">Forget key</button>
+    </div>
+    <label>Groq fallback model
+      <select id="groqModel"></select></label>
+    <label>Or type a Groq model id
+      <input type="text" id="groqCustom" placeholder="llama-3.3-70b-versatile"
+        aria-label="Custom Groq model id"></label>
+    <div class="row">
+      <button class="quiet" id="testGroqConn">Test Groq connection</button>
+    </div>
+    <p class="small" id="groqMsg" role="status"></p>
     <h2>Trial setup</h2>
     <div id="setup"><p class="muted">Load a case first.</p></div>
     <div id="saved"></div>
@@ -151,7 +180,9 @@ function download(url: string, name: string) {
 
 function setCase(c: CaseData) {
   caseData = c;
-  models = Object.fromEntries(c.agents.map((a) => [a.id, DEFAULT_MODEL]));
+  const provider = localStorage.getItem(PROVIDER_STORE) === "groq" ? "groq" : "openrouter";
+  models = Object.fromEntries(c.agents.map((a) => [a.id,
+    provider === "groq" ? groqPickerId(groqFallbackId()) : DEFAULT_MODEL]));
   $("caseMsg").innerHTML = `<p class="notice">Case loaded: <b>${esc(c.name)}</b></p>`;
   $("caseInfo").innerHTML = `
     <h3>Cast</h3>
@@ -220,6 +251,53 @@ $("forgetKey").onclick = () => {
   $("keyMsg").textContent = "Key forgotten on this device.";
 };
 
+const groqKeyInput = $<HTMLInputElement>("groqKey");
+groqKeyInput.value = localStorage.getItem(GROQ_KEY_STORE) ?? "";
+$("groqMsg").textContent = groqKeyInput.value
+  ? "A Groq key is saved on this device. Groq fallback is on." : "";
+function groqFallbackId(): string {
+  const custom = ($("groqCustom") as HTMLInputElement).value.trim();
+  if (custom) return groqModelId(custom);
+  const sel = $("groqModel") as HTMLSelectElement;
+  return groqModelId(sel.value || DEFAULT_GROQ_MODEL);
+}
+function renderGroqModels() {
+  const sel = $("groqModel") as HTMLSelectElement;
+  const saved = localStorage.getItem(GROQ_MODEL_STORE) ?? DEFAULT_GROQ_MODEL;
+  sel.innerHTML = groqModels.map((m) =>
+    `<option value="${esc(m.id)}" ${groqModelId(m.id) === saved ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+}
+async function refreshGroqModels() {
+  groqModels = await listGroqModels(
+    localStorage.getItem(GROQ_KEY_STORE) ?? groqKeyInput.value.trim()
+  ).catch(() => groqModels);
+  renderGroqModels();
+  if (caseData) renderSetup();
+}
+$("groqModel").onchange = () => {
+  localStorage.setItem(GROQ_MODEL_STORE, groqFallbackId());
+};
+$("groqCustom").onchange = () => {
+  const v = groqFallbackId();
+  localStorage.setItem(GROQ_MODEL_STORE, v);
+  if (v && !groqModels.some((m) => groqModelId(m.id) === v)) {
+    groqModels = [...groqModels, { id: groqPickerId(v), name: `Groq: ${v}` }];
+    renderGroqModels();
+    if (caseData) renderSetup();
+  }
+};
+$("saveGroqKey").onclick = () => {
+  localStorage.setItem(GROQ_KEY_STORE, groqKeyInput.value.trim());
+  $("groqMsg").textContent =
+    "Groq key saved on this device. Groq fallback is on.";
+  void refreshGroqModels();
+};
+$("forgetGroqKey").onclick = () => {
+  localStorage.removeItem(GROQ_KEY_STORE); groqKeyInput.value = "";
+  $("groqMsg").textContent = "Groq key forgotten. Groq fallback is off.";
+  void refreshGroqModels();
+};
+
 function settings(): TrialSettings {
   return {
     mode: ($("mode") as HTMLSelectElement)?.value === "full" ? "full" : "short",
@@ -229,9 +307,23 @@ function settings(): TrialSettings {
 }
 function renderSetup() {
   if (!caseData) return;
-  const opts = (sel: string) => freeModels.map((m) =>
+  const opts = (sel: string) => allPickerModels().map((m) =>
     `<option value="${esc(m.id)}" ${m.id === sel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const allGroq = caseData.agents.every((a) => isGroqModel(models[a.id] ?? ""));
+  const allOr = caseData.agents.every((a) => !isGroqModel(models[a.id] ?? "")
+    && models[a.id] !== MOCK_MODEL);
   $("setup").innerHTML = `
+    <h3>Provider for all roles</h3>
+    <div class="row" role="radiogroup" aria-label="Provider for all roles">
+      <button id="providerOr" aria-checked="${allOr}"
+        class="${allOr ? "" : "quiet"}">Use OpenRouter free models for all roles</button>
+      <button id="providerGroq" aria-checked="${allGroq}"
+        class="${allGroq ? "" : "quiet"}">Use Groq free models for all roles</button>
+    </div>
+    <p class="small muted">The other provider is the automatic fallback if
+    its key is saved. Groq models shown are free-tier models. You can still
+    override any single role below.</p>
+    <p class="small" id="roleProviders"></p>
     <label>Model for all roles
       <select id="allModels">${opts(DEFAULT_MODEL)}</select></label>
     ${caseData.agents.map((a) => `<label>${esc(a.label)}
@@ -251,17 +343,37 @@ function renderSetup() {
     const calls = estimateCalls(caseData!, settings());
     const days = estimateDays(calls);
     $("estimate").textContent =
-      `About ${calls} model calls at most. At the free limit of 50 a day, ` +
-      `that is about ${days} day${days > 1 ? "s" : ""}. Mock calls are free and instant.`;
+      `About ${calls} model calls at most. At the OpenRouter free limit of ` +
+      `50 a day, that is about ${days} day${days > 1 ? "s" : ""}. ` +
+      `Failed calls may also try Groq if its key is saved. Mock is free and instant.`;
   };
+  const roleSummary = () => {
+    $("roleProviders").innerHTML = caseData!.agents.map((a) => {
+      const m = models[a.id] ?? DEFAULT_MODEL;
+      const who = m === MOCK_MODEL ? "Mock"
+        : isGroqModel(m) ? `Groq ${groqModelId(m)}` : `OpenRouter ${m}`;
+      return `${esc(a.label)}: <b>${esc(who)}</b>`;
+    }).join(" · ");
+  };
+  const applyProvider = (provider: "openrouter" | "groq") => {
+    localStorage.setItem(PROVIDER_STORE, provider);
+    const value = provider === "groq"
+      ? groqPickerId(groqFallbackId()) : DEFAULT_MODEL;
+    for (const a of caseData!.agents) models[a.id] = value;
+    renderSetup();
+  };
+  $("providerOr").onclick = () => applyProvider("openrouter");
+  $("providerGroq").onclick = () => applyProvider("groq");
+  roleSummary();
   $("allModels").onchange = () => {
     const v = ($("allModels") as HTMLSelectElement).value;
     document.querySelectorAll<HTMLSelectElement>("[data-agent]").forEach((s) => {
       s.value = v; models[s.dataset.agent!] = v;
     });
+    roleSummary();
   };
   document.querySelectorAll<HTMLSelectElement>("[data-agent]").forEach((s) =>
-    s.onchange = () => { models[s.dataset.agent!] = s.value; });
+    s.onchange = () => { models[s.dataset.agent!] = s.value; roleSummary(); });
   for (const id of ["mode", "optObjections", "optJudgeQ"]) $(id).onchange = update;
   update();
   $("begin").onclick = () => void begin();
@@ -270,16 +382,29 @@ function renderSetup() {
 function modelFn(): ModelFn {
   const mock = createMockModel();
   let real: ModelFn | null = null;
+  let realSignature = "";
   return (req) => {
     if (models[req.agent.id] === MOCK_MODEL) return mock(req);
-    if (!real) {
-      const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
-      if (!key) throw new Error("Paste your OpenRouter key first, or set every role to Mock.");
-      real = createOpenRouterModel({
-        apiKey: key, models,
-        fallbacks: [DEFAULT_MODEL,
-          ...freeModels.map((m) => m.id).filter((id) => id.endsWith(":free"))],
-        onNotice: (m) => { notices.push(m); renderCourt(); },
+    const orKey = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
+    const groqKey = localStorage.getItem(GROQ_KEY_STORE) ?? groqKeyInput.value.trim();
+    const groqFallback = groqFallbackId();
+    const signature = `${orKey ? "or" : "-"}|${groqKey ? "gq" : "-"}|${groqFallback}`;
+    if (!real || signature !== realSignature) {
+      realSignature = signature;
+      const notice = (m: string) => { notices.push(m); renderCourt(); };
+      const groqFallbacks = [groqFallback,
+        ...groqModels.map((m) => groqModelId(m.id)).filter((id) => id !== groqFallback)];
+      real = createFallbackModel({
+        openRouter: orKey ? createOpenRouterModel({
+          apiKey: orKey, models,
+          fallbacks: [DEFAULT_MODEL,
+            ...freeModels.map((m) => m.id).filter((id) => id.endsWith(":free"))],
+          onNotice: notice,
+        }) : null,
+        groq: groqKey ? createGroqModel({
+          apiKey: groqKey, models, fallbacks: groqFallbacks, onNotice: notice,
+        }) : null,
+        models, groqFallbackModel: groqFallback, onNotice: notice,
       });
     }
     return real(req);
@@ -293,10 +418,10 @@ function renderActivity() {
   const secs = Math.max(0, Math.floor((Date.now() - activity.startedAt) / 1000));
   el.innerHTML = activity.privateConsultation
     ? `<p class="notice">Private consultation in progress — ${esc(activity.label)} ` +
-      `(${esc(activity.model)}, attempt ${activity.attempt}) · ${secs}s waiting. ` +
+      `(${esc(activity.provider)} ${esc(activity.model)}, attempt ${activity.attempt}) · ${secs}s waiting. ` +
       `Its text is never shown.</p>`
     : `<p class="notice">Working: ${esc(activity.label)} is speaking via ` +
-      `${esc(activity.model)}, attempt ${activity.attempt} · ${secs}s waiting…</p>`;
+      `${esc(activity.provider)} ${esc(activity.model)}, attempt ${activity.attempt} · ${secs}s waiting…</p>`;
 }
 function startActivityTimer() {
   window.clearInterval(activityTimer);
@@ -304,19 +429,22 @@ function startActivityTimer() {
 }
 const runnerCallbacks = {
   onProgress: (info: ProgressInfo) => {
-    activity = { label: info.agentLabel, model: models[info.agentId] ?? DEFAULT_MODEL,
+    const chosen = models[info.agentId] ?? DEFAULT_MODEL;
+    activity = { label: info.agentLabel,
+      provider: isGroqModel(chosen) ? "Groq" : "OpenRouter",
+      model: groqModelId(chosen),
       attempt: 1, startedAt: info.startedAt,
       privateConsultation: info.privateConsultation };
     renderActivity(); renderCourt();
   },
   onAttempt: (info: AttemptInfo) => {
-    activity = { label: info.agentLabel, model: info.model,
+    activity = { label: info.agentLabel, provider: info.provider, model: info.model,
       attempt: info.attempt, startedAt: info.startedAt,
       privateConsultation: activity?.privateConsultation ?? false };
     renderActivity(); renderCourt();
   },
   onFailure: (info: FailureInfo) => {
-    notices.push(`${info.agentLabel} — ${info.model}, attempt ${info.attempt} failed` +
+    notices.push(`${info.agentLabel} — ${info.provider} ${info.model}, attempt ${info.attempt} failed` +
       `${info.status ? ` (error ${info.status})` : ""}: ${info.message}`);
     renderCourt();
   },
@@ -375,11 +503,20 @@ $("startPause").onclick = () => {
 };
 $("testConn").onclick = async () => {
   const sel = document.getElementById("allModels") as HTMLSelectElement | null;
-  const model = sel?.value ?? DEFAULT_MODEL;
+  const picked = sel?.value ?? DEFAULT_MODEL;
+  const model = isGroqModel(picked) ? DEFAULT_MODEL : picked;
   const key = localStorage.getItem(KEY_STORE) ?? keyInput.value.trim();
-  $("keyMsg").textContent = `Testing ${model}…`;
+  $("keyMsg").textContent = `Testing OpenRouter ${model}…`;
   const r = await testConnection(key, model);
   $("keyMsg").textContent =
+    `${r.ok ? "OK" : "Failed"}${r.status ? ` (error ${r.status})` : ""}: ${r.message}`;
+};
+$("testGroqConn").onclick = async () => {
+  const model = groqFallbackId();
+  const key = localStorage.getItem(GROQ_KEY_STORE) ?? groqKeyInput.value.trim();
+  $("groqMsg").textContent = `Testing Groq ${model}…`;
+  const r = await testGroqConnection(key, model);
+  $("groqMsg").textContent =
     `${r.ok ? "OK" : "Failed"}${r.status ? ` (error ${r.status})` : ""}: ${r.message}`;
 };
 
@@ -413,7 +550,7 @@ function renderCourt() {
           ? `<button class="quiet" id="privacyRetry">Retry without privacy rule (this turn only)</button>` : ""}
       </div>
       <label>Change model${agent ? ` for ${esc(agent.label)}` : ""}
-        <select id="changeModel">${freeModels.map((m) =>
+        <select id="changeModel">${allPickerModels().map((m) =>
           `<option value="${esc(m.id)}" ${m.id === models[agentId] ? "selected" : ""}>${esc(m.name)}</option>`).join("")}
         </select></label>
       <button class="quiet" id="applyModel">Use this model and retry</button>`;
@@ -559,6 +696,7 @@ async function renderSaved() {
 
 void (async () => {
   freeModels = await listFreeModels().catch(() => freeModels);
+  await refreshGroqModels();
   if (caseData) renderSetup();
   await renderSaved();
 })();

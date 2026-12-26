@@ -16,8 +16,13 @@ while the page is open.
 1. Open the site.
 2. **Case** screen: drop your case ZIP (or use the sample case, or
    download the template ZIP and fill it in).
-3. Paste your own free OpenRouter key (from openrouter.ai/keys), or
-   set every role to **Mock** to test offline with no key.
+3. Paste your own free OpenRouter key (from openrouter.ai/keys)
+   and/or your Groq key (from console.groq.com/keys), or set every
+   role to **Mock** to test offline with no key. OpenRouter is tried
+   first; if its models fail and a Groq key is saved, Groq is used
+   automatically and the switch is announced on screen. A role can
+   also be set to a "Groq: ..." model to run Groq-first. Use the
+   **Test connection** buttons to check each key before a trial.
 4. Choose a free model per role (default `openrouter/free`), Short or
    Full trial, and read the estimate: model calls, and about how many
    days at the free limit.
@@ -81,18 +86,29 @@ OpenRouter providers not to collect data (`data_collection: deny`).
 
 ## Free-model limits
 
-Free (`:free`) models: about 20 requests/minute and 50/day (1,000/day
-after buying $10 of credits), resetting at midnight UTC. Calls are
-spaced out automatically; errors retry with growing delays, then
-switch to another free model and tell you. If the daily limit is hit,
-the app shows the reset time in your local time and continues if the
-page stays open. The estimate before Start shows calls and days.
+OpenRouter free (`:free`) models: about 20 requests/minute and 50/day
+(1,000/day after buying $10 of credits), resetting at midnight UTC.
+Groq's free tier has its own per-minute and per-day request/token
+limits, which vary by model. Calls are spaced out automatically;
+each turn tries at most 2 times per model and 2 models per provider,
+then falls back to the other provider if its key is saved, and tells
+you at every step. If a daily limit is hit, the app shows the reset
+time in your local time. The estimate before Start shows calls and
+days. Note: Groq has no equivalent of OpenRouter's
+`data_collection: deny` privacy rule, so a turn that falls back to
+Groq goes to Groq under Groq's own privacy rules — the app announces
+every such switch, never hides it.
 
-## Your key
+## Your keys
 
-Your OpenRouter key is kept only on your device (browser storage),
-sent only to OpenRouter, and can be removed with **Forget key**.
-Never put a key in code or commit one.
+Your OpenRouter and Groq keys are kept only on your device (browser
+storage), each sent only to its own provider, and can be removed
+with **Forget key**. Never put a key in code or commit one.
+
+**Do not put keys in environment variables.** This is a static site:
+anything in an env var is baked into the public JavaScript bundle
+where anyone can read it. There is no server to keep a secret, so
+keys must live only on each user's device, as above.
 
 ## Run locally (beginner)
 
@@ -110,7 +126,9 @@ npm run build   # static site in dist/
 1. Push this folder to a new GitHub repository.
 2. In Vercel: **Add New, Project**, import that repository.
 3. Framework preset: **Vite** (already set in `vercel.json`).
-4. No environment variables. Nothing to configure. Deploy.
+4. No environment variables — and never add API keys as env vars:
+   on a static site they would be public in the bundle. Users paste
+   their own keys in the app; keys stay on their device. Deploy.
 
 Do not commit `.env` files or the `.vercel` folder; `.gitignore`
 already excludes them.
@@ -118,8 +136,8 @@ already excludes them.
 ## Layout
 
 - `src/engine/` — the one trial engine, separate from the UI:
-  ZIP loader, plan builder, message builder, OpenRouter client,
-  runner, on-device saving.
+  ZIP loader, plan builder, message builder, OpenRouter + Groq
+  clients with automatic fallback, runner, on-device saving.
 - `src/main.ts`, `src/style.css` — the three screens:
   Case, Courtroom, Verdict.
 - `tests/` — secrecy, ZIP, runner and OpenRouter tests.
